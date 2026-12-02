@@ -7,6 +7,7 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Draws a synthetic Pokémon-style card: yellow border, busy artwork, on a dark table. */
@@ -26,6 +27,8 @@ object SyntheticCard {
         /** Brightness change across the card, e.g. 0.25 = 25% darker on one side. */
         gradient: Double = 0.0,
         noise: Int = 4,
+        /** Dark "text" marks in the artwork area, like printed words. */
+        text: Boolean = false,
     ): RgbImage {
         val cardH = (cardW * 88.0 / 63.0).toInt()
         val pad = 80
@@ -48,7 +51,13 @@ object SyntheticCard {
                 val b = (150 + 90 * kotlin.math.sin((x + y) / 23.0)).toInt().coerceIn(0, 255)
                 RgbImage.rgb(r, g, b)
             }
-            val shade = 1.0 - gradient * (x.toDouble() / cardW)
+            // Words: 12 px tall lines in the text box (lower part) and a name line at the top,
+            // made of 2-3 px strokes with gaps between letters and words.
+            val inTextBox = y in (cardH * 0.58).toInt() until cardH - borderB - 6 && (cardH - borderB - 6 - y) % 30 < 12
+            val inName = y in borderT + 10 until borderT + 34
+            val printed = text && !inBorder && (inTextBox || inName) &&
+                x in borderL + 12 until cardW - borderR - 12 && (x / 3) % 3 == 0 && (x / 40) % 6 != 5
+            val shade = (if (printed) 0.15 else 1.0) - gradient * (x.toDouble() / cardW)
             px[(y + pad) * w + (x + pad)] = jitter(scale(c, shade), rnd, noise)
         }
         // Corner whitening: white wedge in each corner.
@@ -203,6 +212,30 @@ class RealWorldPhotoTest {
         val worn = grader.grade(SyntheticCard.draw(gradient = 0.3, noise = 12, whiteCorners = 34))
         println("worn+uneven: ${worn.subGrades} vs clean ${clean.subGrades}")
         assertTrue(worn.subGrades.corners < clean.subGrades.corners - 1.0)
+    }
+}
+
+class CardOutlineTest {
+    private val grader = CardGrader()
+
+    private fun crop(img: RgbImage, l: Int, t: Int, r: Int, b: Int) = img.crop(l, t, r, b)
+
+    @Test
+    fun wholeCardWithTextGradesNormally() {
+        val r = grader.grade(SyntheticCard.draw(text = true))
+        println("whole: ${r.overall} ${r.bounds} ${r.reliabilityIssues} ${r.notes}")
+        assertTrue(r.reliable, "${r.reliabilityIssues}")
+        assertTrue(r.overall >= 8.5, "overall ${r.overall}")
+    }
+
+    @Test
+    fun cardRunningOffThePhotoIsFlagged() {
+        // Card is 630x880 at (80, 80); cut away the top, right and bottom border.
+        val photo = crop(SyntheticCard.draw(text = true), 40, 80 + 60, 80 + 600, 80 + 820)
+        val r = grader.grade(photo)
+        println("cut off: ${r.overall} ${r.centering.lrLabel()} ${r.centering.tbLabel()} ${r.reliabilityIssues}")
+        // Either check may catch it; what matters is that it isn't presented as a confident grade.
+        assertFalse(r.reliable)
     }
 }
 

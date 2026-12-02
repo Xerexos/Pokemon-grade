@@ -88,6 +88,13 @@ class CardGrader(private val config: Config = Config()) {
         if (lastAspectError > 0.06) {
             issues += "Couldn't find a clean card outline. Take the card out of any sleeve, toploader or case and lay it flat on a dark, plain surface."
         }
+        if (lastCutOff) {
+            issues += "The whole card isn't in the photo (or its edge couldn't be found), so the outline is inside the card. " +
+                "Hold the phone further back so there's plain background on all four sides."
+        } else if (centering.worstSkew() > 0.85) {
+            issues += "The measured centering (${centering.lrLabel()} L/R, ${centering.tbLabel()} T/B) is too far off to be real, " +
+                "so the card's edge was probably missed. Use a dark, plain background with space around the card."
+        }
         if (quality.cardFillRatio < 0.2) issues += "The card is too small in the photo."
         if (quality.sharpness < 25) issues += "The photo is too blurry to see wear."
         if (quality.glareRatio > 0.06) issues += "Too much glare on the card."
@@ -135,7 +142,7 @@ class CardGrader(private val config: Config = Config()) {
     fun locateCard(photo: RgbImage): LocatedCard {
         val img = normalize(photo)
         val b = findCardBounds(img, mutableListOf())
-        return LocatedCard(img.crop(b.left, b.top, b.right, b.bottom), b, lastAspectError <= 0.06)
+        return LocatedCard(img.crop(b.left, b.top, b.right, b.bottom), b, lastAspectError <= 0.06 && !lastCutOff)
     }
 
     // ---------------------------------------------------------------- setup
@@ -208,15 +215,65 @@ class CardGrader(private val config: Config = Config()) {
                 best = CardBounds(l.pos, t.pos, r.pos + 1, bo.pos + 1)
             }
         }
-        val b = best ?: CardBounds(0, 0, w, h)
-        val aspect = b.width.toDouble() / max(1, b.height)
+        var b = best ?: CardBounds(0, 0, w, h)
         lastAspectError = if (best == null) 1.0 else bestAspectErr
+        lastCutOff = false
+        // Printed detail outside the outline means it's inside the card: either the
+        // photo is a tight scan whose edges are the card's edges, or the card runs
+        // off the photo.
+        if (best != null) {
+            val busy = outsideTexture(img, b).count { !it.isNaN() && it >= BUSY_OUTSIDE }
+            if (busy >= 2) {
+                val imageAspectErr = abs(w.toDouble() / h - config.cardAspect) / config.cardAspect
+                if (imageAspectErr < 0.05 && photoEdgesAreBorder(img)) {
+                    b = CardBounds(0, 0, w, h)
+                    lastAspectError = imageAspectErr
+                    notes += "The card fills the photo, so the photo's edges were taken as the card's edges."
+                } else {
+                    lastCutOff = true
+                }
+            }
+        }
+        val aspect = b.width.toDouble() / max(1, b.height)
         if (best == null) {
             notes += "Couldn't find the card's edges."
         } else if (bestAspectErr > 0.06) {
             notes += "Card outline looks skewed (aspect ${"%.2f".format(aspect)}). Hold the phone flat above the card."
         }
         return b
+    }
+
+    /**
+     * How busy the photo is outside the outline on each side (left, top, right,
+     * bottom): mean colour change per pixel, NaN where the strip is too thin to
+     * judge. A table is plain; printed text or artwork outside the outline means
+     * the outline is inside the card (the card runs off the photo).
+     */
+    internal fun outsideTexture(img: RgbImage, b: CardBounds): DoubleArray {
+        val minStrip = max(4, (min(b.width, b.height) * 0.02).toInt())
+        val gap = 3
+        fun strip(x0: Int, y0: Int, x1: Int, y1: Int): Double {
+            if (x1 - x0 < minStrip && y1 - y0 < minStrip) return Double.NaN
+            if (x1 <= x0 || y1 <= y0) return Double.NaN
+            var s = 0.0; var n = 0
+            var y = y0
+            while (y < y1) {
+                var x = x0
+                while (x < x1) { s += max(grad(img, x, y, true), grad(img, x, y, false)); n++; x += 2 }
+                y += 2
+            }
+            return if (n == 0) Double.NaN else s / n
+        }
+        val w = img.width; val h = img.height
+        // Only the middle 60% of each side, away from the corners.
+        val mx0 = b.left + (b.width * 0.2).toInt(); val mx1 = b.right - (b.width * 0.2).toInt()
+        val my0 = b.top + (b.height * 0.2).toInt(); val my1 = b.bottom - (b.height * 0.2).toInt()
+        return doubleArrayOf(
+            if (b.left - gap < minStrip) Double.NaN else strip(0, my0, b.left - gap, my1),
+            if (b.top - gap < minStrip) Double.NaN else strip(mx0, 0, mx1, b.top - gap),
+            if (w - b.right - gap < minStrip) Double.NaN else strip(b.right + gap, my0, w, my1),
+            if (h - b.bottom - gap < minStrip) Double.NaN else strip(mx0, b.bottom + gap, mx1, h),
+        )
     }
 
     private data class Peak(val pos: Int, val norm: Double)
@@ -241,6 +298,35 @@ class CardGrader(private val config: Config = Config()) {
 
     /** Aspect error of the last detected outline (0 = perfect card shape). */
     private var lastAspectError = 0.0
+    /** The last outline was inside the card: the card runs off the photo. */
+    private var lastCutOff = false
+
+    /**
+     * True when a plain band runs along the middle of every photo edge, as on a
+     * scan cropped to the card (the card's border). A photo that cuts through
+     * the card's artwork or text has busy edges.
+     */
+    private fun photoEdgesAreBorder(img: RgbImage): Boolean {
+        val w = img.width; val h = img.height
+        val band = max(2, (min(w, h) * 0.012).toInt())
+        fun spread(xs: IntProgression, ys: IntProgression): Double {
+            val l = ArrayList<Double>()
+            for (y in ys) for (x in xs) {
+                val c = img.argb(x, y)
+                l += 0.299 * ((c shr 16) and 0xFF) + 0.587 * ((c shr 8) and 0xFF) + 0.114 * (c and 0xFF)
+            }
+            if (l.size < 8) return 999.0
+            val m = l.average()
+            return sqrt(l.sumOf { (it - m) * (it - m) } / l.size)
+        }
+        val xs = (w * 0.2).toInt() until (w * 0.8).toInt() step 2
+        val ys = (h * 0.2).toInt() until (h * 0.8).toInt() step 2
+        val sides = listOf(
+            spread(1 until band step 1, ys), spread(w - band until w - 1 step 1, ys),
+            spread(xs, 1 until band step 1), spread(xs, h - band until h - 1 step 1),
+        )
+        return sides.all { it < 22 }
+    }
     private var lastEdgeDefects: List<Defect> = emptyList()
     private var lastSurfaceDefects: List<Defect> = emptyList()
 
@@ -611,6 +697,8 @@ class CardGrader(private val config: Config = Config()) {
     companion object {
         val CORNER_NAMES = listOf("Top-left", "Top-right", "Bottom-left", "Bottom-right")
         val EDGE_NAMES = listOf("Top", "Right", "Bottom", "Left")
+        /** Outside-the-outline texture that means printed card detail, not a table (wood ≈ 7, playmat ≈ 8, card print 15+). */
+        internal const val BUSY_OUTSIDE = 12.0
 
         /** PSA front-centering tolerances: (worst side share → grade). */
         private val CENTERING_CURVE = listOf(
