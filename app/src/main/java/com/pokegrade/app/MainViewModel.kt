@@ -11,6 +11,13 @@ import com.pokegrade.app.analysis.Analysis
 import com.pokegrade.app.analysis.CardAnalyzer
 import com.pokegrade.app.data.DatasetUploader
 import com.pokegrade.app.data.ScanLabel
+import com.pokegrade.app.data.ScanRecord
+import com.pokegrade.app.data.ScanStore
+import com.pokegrade.app.data.ValuePoint
+import com.pokegrade.core.grading.Grader
+import com.pokegrade.core.pricing.EnglishNames
+import com.pokegrade.core.pricing.PriceEstimator
+import java.util.UUID
 import com.pokegrade.app.data.Settings
 import com.pokegrade.core.ai.AiInspection
 import com.pokegrade.core.catalog.CardBrief
@@ -25,6 +32,7 @@ sealed interface Screen {
     data class Result(val analysis: Analysis) : Screen
     data class Error(val message: String) : Screen
     data object Settings : Screen
+    data object Collection : Screen
 }
 
 sealed interface AiState {
@@ -83,6 +91,116 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val analyzer = CardAnalyzer()
     private var last: Analysis? = null
 
+    // ------------------------------------------------- history & collection
+
+    private val store = ScanStore(app)
+    var scans by mutableStateOf<List<ScanRecord>>(emptyList())
+        private set
+    var valueHistory by mutableStateOf<List<ValuePoint>>(emptyList())
+        private set
+    var refreshing by mutableStateOf<String?>(null)
+        private set
+    /** History entry for the scan on screen (re-checks update the same entry). */
+    var currentRecordId by mutableStateOf<String?>(null)
+        private set
+
+    init {
+        viewModelScope.launch { store.load().let { scans = it.first; valueHistory = it.second } }
+    }
+
+    val collection get() = scans.filter { it.inCollection }
+    val binders get() = (listOf(ScanRecord.DEFAULT_BINDER) + collection.map { it.binder }).distinct()
+    val collectionValue get() = collection.sumOf { (it.valueUsd ?: 0.0) * it.quantity }
+
+    fun openCollection() { screen = Screen.Collection }
+
+    fun addToCollection(binder: String, quantity: Int) {
+        val id = currentRecordId ?: return
+        viewModelScope.launch {
+            scans = store.update(id) { it.copy(inCollection = true, binder = binder.ifBlank { ScanRecord.DEFAULT_BINDER }, quantity = quantity.coerceAtLeast(1)) }
+        }
+    }
+
+    fun updateCollectionItem(id: String, binder: String, quantity: Int) {
+        viewModelScope.launch {
+            scans = store.update(id) { it.copy(binder = binder.ifBlank { ScanRecord.DEFAULT_BINDER }, quantity = quantity.coerceAtLeast(1), inCollection = true) }
+        }
+    }
+
+    fun removeFromCollection(id: String) {
+        viewModelScope.launch { scans = store.update(id) { it.copy(inCollection = false) } }
+    }
+
+    fun deleteScan(id: String) {
+        viewModelScope.launch { scans = store.delete(id) }
+    }
+
+    fun thumbnail(r: ScanRecord) = store.thumbnailFile(r)
+
+    /** Re-check today's price for every identified card in the collection. */
+    fun refreshPrices() {
+        if (refreshing != null) return
+        viewModelScope.launch {
+            val items = collection.filter { it.cardId != null }
+            val updated = mutableListOf<ScanRecord>()
+            items.forEachIndexed { i, r ->
+                refreshing = "Updating ${i + 1} of ${items.size}…"
+                runCatching { analyzer.getCard(r.cardId!!, r.language) }.getOrNull()?.let { card ->
+                    val grader = Grader.fromCode(r.slabCompany)
+                    val p = when {
+                        r.slabGrade != null -> PriceEstimator.estimate(card, r.slabGrade, gradedSlab = true, grader = grader ?: Grader.PSA)
+                        r.gradeReliable && r.grade != null -> PriceEstimator.estimate(card, r.grade)
+                        else -> PriceEstimator.estimate(card, null)
+                    }
+                    updated += r.copy(valueUsd = p.estimatedValueUsd, priceSource = p.source, priceUpdatedAt = System.currentTimeMillis())
+                }
+            }
+            val total = (collection.associateBy { it.id } + updated.associateBy { it.id }).values
+                .sumOf { (it.valueUsd ?: 0.0) * it.quantity }
+            val (s, h) = store.replaceAll(updated, total)
+            scans = s
+            valueHistory = h
+            refreshing = null
+        }
+    }
+
+    /** Save (or update) the history entry for the analysis on screen. */
+    private fun record(a: Analysis) {
+        val id = currentRecordId ?: UUID.randomUUID().toString().also { currentRecordId = it }
+        val existing = scans.firstOrNull { it.id == id }
+        val card = a.card
+        val slab = a.slab
+        val price = card?.let {
+            when {
+                slab?.grade != null -> PriceEstimator.estimate(it, slab.grade, gradedSlab = true, grader = slab.grader ?: Grader.PSA)
+                a.grade.reliable -> PriceEstimator.estimate(it, a.grade.overall)
+                else -> PriceEstimator.estimate(it, null)
+            }
+        }
+        val name = card?.name ?: a.text.name ?: "Unknown card"
+        val rec = ScanRecord(
+            id = id,
+            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+            cardId = card?.id,
+            language = card?.language ?: a.text.languages.firstOrNull() ?: "en",
+            name = name,
+            englishName = EnglishNames.translate(name)?.takeIf { it != name },
+            setName = card?.set?.name,
+            number = card?.number ?: a.text.number,
+            rarity = card?.rarity,
+            grade = a.grade.overall,
+            gradeReliable = a.grade.reliable,
+            slabCompany = slab?.company,
+            slabGrade = slab?.grade,
+            slabCert = slab?.certNumber,
+            valueUsd = price?.estimatedValueUsd,
+            priceSource = price?.source,
+            priceUpdatedAt = price?.let { System.currentTimeMillis() },
+            verdict = a.authenticity.verdict.label,
+        )
+        viewModelScope.launch { scans = store.upsert(rec, if (existing == null) a.cardBitmap else null) }
+    }
+
     // ---------------------------------------------------------- consent
 
     fun acceptPolicy(share: Boolean) {
@@ -128,6 +246,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onPhoto(photo: Bitmap) {
+        currentRecordId = null
         ai = AiState.Idle
         upload = UploadState.Idle
         screen = Screen.Working("Starting…")
@@ -280,5 +399,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun show(a: Analysis) {
         last = a
         screen = Screen.Result(a)
+        record(a)
     }
 }

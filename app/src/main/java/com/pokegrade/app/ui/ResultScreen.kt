@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.FlipToBack
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
@@ -95,6 +96,7 @@ fun ResultScreen(a: Analysis, vm: MainViewModel) {
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Results", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            IconButton(onClick = vm::openCollection) { Icon(Icons.Default.Collections, "My cards") }
             IconButton(onClick = vm::openSettings) { Icon(Icons.Default.Settings, "Settings") }
         }
         Header(a, vm)
@@ -103,6 +105,7 @@ fun ResultScreen(a: Analysis, vm: MainViewModel) {
         GradeCard(a.grade, inSlab = a.slab != null)
         AuthenticityCard(a, vm)
         PriceCard(a, vm)
+        CollectionCard(vm)
         AiCard(vm)
         if (vm.dataset.available && vm.shareScans) LabelCard(vm, a.slab)
         OcrDebug(a)
@@ -391,6 +394,36 @@ private fun PriceCard(a: Analysis, vm: MainViewModel) {
         }
         Text("Compare recent sales:", style = MaterialTheme.typography.labelMedium)
         MarketplaceLinks(a)
+    }
+}
+
+/** Add the scanned card to the user's collection. */
+@Composable
+private fun CollectionCard(vm: MainViewModel) {
+    val rec = vm.scans.firstOrNull { it.id == vm.currentRecordId }
+    Section("My collection") {
+        if (rec?.inCollection == true) {
+            Text("In \"${rec.binder}\"" + (if (rec.quantity > 1) " × ${rec.quantity}" else "") + ".", style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = vm::openCollection) { Text("Open my cards") }
+            return@Section
+        }
+        var binder by remember { mutableStateOf(vm.binders.first()) }
+        var qty by remember { mutableStateOf(1) }
+        Text("Saved to your scan history. Add it to a binder to track its value.", style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(binder, { binder = it.take(40) }, label = { Text("Binder") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        if (vm.binders.size > 1) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                vm.binders.forEach { b -> FilterChip(selected = binder == b, onClick = { binder = b }, label = { Text(b) }) }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Quantity", Modifier.weight(1f))
+            TextButton(onClick = { if (qty > 1) qty-- }) { Text("−") }
+            Text("$qty")
+            TextButton(onClick = { qty++ }) { Text("+") }
+        }
+        Button(onClick = { vm.addToCollection(binder, qty) }, enabled = rec != null) { Text("Add to collection") }
     }
 }
 

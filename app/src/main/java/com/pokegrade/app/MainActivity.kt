@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.pokegrade.app.ui.CameraScreen
+import com.pokegrade.app.ui.CollectionScreen
 import com.pokegrade.app.ui.ConsentScreen
 import com.pokegrade.app.ui.ResultScreen
 import com.pokegrade.app.ui.SettingsScreen
@@ -51,7 +52,7 @@ fun App(vm: MainViewModel) {
                     onDecline = { activity?.finish() },
                 )
             }
-            Screen.Camera -> CameraScreen(onPhoto = vm::onPhoto, onSettings = vm::openSettings)
+            Screen.Camera -> CameraScreen(onPhoto = vm::onPhoto, onSettings = vm::openSettings, onCollection = vm::openCollection)
             Screen.BackCamera -> {
                 BackHandler { vm.back() }
                 CameraScreen(
@@ -80,6 +81,10 @@ fun App(vm: MainViewModel) {
             Screen.Settings -> {
                 BackHandler { vm.back() }
                 SettingsScreen(vm)
+            }
+            Screen.Collection -> {
+                BackHandler { vm.back() }
+                CollectionScreen(vm)
             }
         }
     }

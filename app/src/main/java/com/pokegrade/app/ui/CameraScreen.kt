@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.material.icons.filled.Collections
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.core.content.FileProvider
@@ -101,6 +102,7 @@ private const val MAX_LOAD = 4000
 fun CameraScreen(
     onPhoto: (Bitmap) -> Unit,
     onSettings: () -> Unit,
+    onCollection: (() -> Unit)? = null,
     hint: String = "Take the card out of any sleeve or case and place it inside the frame on a dark, plain surface.\nAvoid glare and hold the phone flat.",
 ) {
     val context = LocalContext.current
@@ -150,7 +152,12 @@ fun CameraScreen(
                 Spacer(Modifier.width(6.dp))
                 Text("Phone camera", color = Color.White)
             }
-            IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings", tint = Color.White) }
+            Row {
+                onCollection?.let { open ->
+                    IconButton(onClick = open) { Icon(Icons.Default.Collections, "My cards", tint = Color.White) }
+                }
+                IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings", tint = Color.White) }
+            }
         }
     }
 }
