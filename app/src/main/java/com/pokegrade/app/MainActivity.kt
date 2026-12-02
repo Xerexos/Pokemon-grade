@@ -58,7 +58,7 @@ fun App(vm: MainViewModel) {
                 CameraScreen(
                     onPhoto = vm::onBackPhoto,
                     onSettings = vm::openSettings,
-                    hint = "Flip the card over and place its BACK inside the frame on a dark surface.",
+                    hint = "Card BACK in the frame · dark surface",
                 )
             }
             is Screen.Working -> Busy(s.message)

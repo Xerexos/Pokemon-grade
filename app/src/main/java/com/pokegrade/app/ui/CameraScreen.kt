@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
@@ -96,6 +97,24 @@ import kotlin.math.roundToInt
 /** Card guide: 63:88 aspect, this share of the preview width. */
 private const val GUIDE_WIDTH = 0.74f
 private const val CARD_ASPECT = 63f / 88f
+/** Space kept clear for the top buttons and the bottom controls, in dp. */
+private const val TOP_RESERVE_DP = 140f
+private const val BOTTOM_RESERVE_DP = 250f
+
+/** Where the card frame sits on screen: between the top and bottom controls. */
+private data class GuideRect(val left: Float, val top: Float, val width: Float, val height: Float) {
+    val centerX get() = left + width / 2
+    val centerY get() = top + height / 2
+}
+
+private fun guideRect(w: Float, h: Float, density: Float): GuideRect {
+    val top = TOP_RESERVE_DP * density
+    val avail = (h - top - BOTTOM_RESERVE_DP * density).coerceAtLeast(h * 0.35f)
+    var gw = w * GUIDE_WIDTH
+    var gh = gw / CARD_ASPECT
+    if (gh > avail) { gh = avail; gw = gh * CARD_ASPECT }
+    return GuideRect((w - gw) / 2, top + (avail - gh) / 2, gw, gh)
+}
 private const val MAX_LOAD = 4000
 
 @Composable
@@ -103,7 +122,7 @@ fun CameraScreen(
     onPhoto: (Bitmap) -> Unit,
     onSettings: () -> Unit,
     onCollection: (() -> Unit)? = null,
-    hint: String = "Take the card out of any sleeve or case and place it inside the frame on a dark, plain surface.\nAvoid glare and hold the phone flat.",
+    hint: String = "Card in the frame · dark, plain surface · no sleeve or glare",
 ) {
     val context = LocalContext.current
     var granted by remember {
@@ -183,6 +202,7 @@ private fun CameraPreview(onPhoto: (Bitmap) -> Unit, hint: String) {
             .build()
     }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    val densityValue = LocalDensity.current.density
     var busy by remember { mutableStateOf(false) }
     var cameras by remember { mutableStateOf<List<BackCamera>>(emptyList()) }
     var selectedId by remember { mutableStateOf(BackCameras.savedId(context)) }
@@ -257,7 +277,7 @@ private fun CameraPreview(onPhoto: (Bitmap) -> Unit, hint: String) {
 
         // Camera picker + torch, below the gallery/settings row.
         Row(
-            Modifier.align(Alignment.TopCenter).padding(top = 36.dp),
+            Modifier.align(Alignment.TopCenter).padding(top = 88.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -312,7 +332,7 @@ private fun CameraPreview(onPhoto: (Bitmap) -> Unit, hint: String) {
             }
             Text(hint, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
             Text(
-                "Tap the card to focus." + (enhanced?.let { " Enhanced mode: $it." } ?: " For the sharpest photo, use \"Phone camera\" at the top."),
+                "Tap to focus · " + (enhanced?.let { "Enhanced mode: $it" } ?: "Sharpest photos: \"Phone camera\" at the top"),
                 color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp),
             )
@@ -332,7 +352,7 @@ private fun CameraPreview(onPhoto: (Bitmap) -> Unit, hint: String) {
                                     val full = image.toUprightBitmap()
                                     image.close()
                                     busy = false
-                                    onPhoto(cropToGuide(full, viewSize))
+                                    onPhoto(cropToGuide(full, viewSize, densityValue))
                                 }
 
                                 override fun onError(exception: ImageCaptureException) {
@@ -353,9 +373,10 @@ private fun GuideOverlay() {
     Canvas(
         Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
     ) {
-        val gw = size.width * GUIDE_WIDTH
-        val gh = gw / CARD_ASPECT
-        val tl = Offset((size.width - gw) / 2, (size.height - gh) / 2)
+        val g = guideRect(size.width, size.height, density)
+        val gw = g.width
+        val gh = g.height
+        val tl = Offset(g.left, g.top)
         val corner = CornerRadius(gw * 0.048f)
         drawRect(Color.Black.copy(alpha = 0.55f))
         drawRoundRect(Color.Transparent, tl, GeoSize(gw, gh), corner, blendMode = BlendMode.Clear)
@@ -376,20 +397,21 @@ private fun ImageProxy.toUprightBitmap(): Bitmap {
  * Map the on-screen guide back to image pixels and crop it with a margin so
  * the card's outline is surrounded by some background.
  */
-private fun cropToGuide(img: Bitmap, view: IntSize): Bitmap {
+private fun cropToGuide(img: Bitmap, view: IntSize, density: Float): Bitmap {
     if (view.width == 0 || view.height == 0) return img
     val scale = max(view.width.toFloat() / img.width, view.height.toFloat() / img.height)
-    val gw = view.width * GUIDE_WIDTH
-    val gh = gw / CARD_ASPECT
+    val g = guideRect(view.width.toFloat(), view.height.toFloat(), density)
+    val gw = g.width
+    val gh = g.height
     val margin = 0.14f
     val vw = gw * (1 + 2 * margin)
     val vh = gh * (1 + 2 * margin)
     fun toImgX(x: Float) = (x - view.width / 2f) / scale + img.width / 2f
     fun toImgY(y: Float) = (y - view.height / 2f) / scale + img.height / 2f
-    val l = toImgX(view.width / 2f - vw / 2).roundToInt().coerceIn(0, img.width - 1)
-    val t = toImgY(view.height / 2f - vh / 2).roundToInt().coerceIn(0, img.height - 1)
-    val r = toImgX(view.width / 2f + vw / 2).roundToInt().coerceIn(l + 1, img.width)
-    val b = toImgY(view.height / 2f + vh / 2).roundToInt().coerceIn(t + 1, img.height)
+    val l = toImgX(g.centerX - vw / 2).roundToInt().coerceIn(0, img.width - 1)
+    val t = toImgY(g.centerY - vh / 2).roundToInt().coerceIn(0, img.height - 1)
+    val r = toImgX(g.centerX + vw / 2).roundToInt().coerceIn(l + 1, img.width)
+    val b = toImgY(g.centerY + vh / 2).roundToInt().coerceIn(t + 1, img.height)
     return Bitmap.createBitmap(img, l, t, r - l, b - t)
 }
 
