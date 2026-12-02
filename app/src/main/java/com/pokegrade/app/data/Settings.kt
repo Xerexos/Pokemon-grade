@@ -2,6 +2,9 @@ package com.pokegrade.app.data
 
 import android.content.Context
 import com.pokegrade.core.auth.BackFeatures
+import com.pokegrade.core.pricing.GradingFee
+import com.pokegrade.core.pricing.GradingFees
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 /** API key, preferences and the user's reference back, stored privately on the device. */
@@ -39,11 +42,33 @@ class Settings(context: Context) {
         get() = prefs.getBoolean(KEY_SHARE, false)
         set(v) = prefs.edit().putBoolean(KEY_SHARE, v).apply()
 
+    /** Per-company grading fees; starts from the built-in table, editable by the user. */
+    var gradingFees: List<GradingFee>
+        get() = prefs.getString(KEY_FEES, null)?.let {
+            runCatching { json.decodeFromString(ListSerializer(GradingFee.serializer()), it) }.getOrNull()
+        } ?: GradingFees.DEFAULTS
+        set(v) = prefs.edit().putString(KEY_FEES, json.encodeToString(ListSerializer(GradingFee.serializer()), v)).apply()
+
+    /** Return shipping + insurance share per card, USD. */
+    var shippingPerCard: Double
+        get() = prefs.getFloat(KEY_SHIP, 10f).toDouble()
+        set(v) = prefs.edit().putFloat(KEY_SHIP, v.toFloat()).apply()
+
+    /** Marketplace + payment fees when selling (eBay is about 13%). */
+    var sellingFeePercent: Double
+        get() = prefs.getFloat(KEY_SELL, 13f).toDouble()
+        set(v) = prefs.edit().putFloat(KEY_SELL, v.toFloat()).apply()
+
+    fun resetGradingFees() = prefs.edit().remove(KEY_FEES).apply()
+
     private companion object {
         const val KEY_ANTHROPIC = "anthropic_key"
         const val KEY_AUTO_AI = "auto_ai"
         const val KEY_REF_BACK = "reference_back"
         const val KEY_POLICY = "policy_version"
         const val KEY_SHARE = "share_scans"
+        const val KEY_FEES = "grading_fees"
+        const val KEY_SHIP = "shipping_per_card"
+        const val KEY_SELL = "selling_fee_percent"
     }
 }

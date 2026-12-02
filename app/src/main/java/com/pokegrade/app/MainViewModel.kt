@@ -114,6 +114,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openCollection() { screen = Screen.Collection }
 
+    /** Bumped when grading-fee settings change, so the calculator recomputes. */
+    var feesVersion by mutableStateOf(0)
+        private set
+
+    fun saveGradingCosts(fees: List<com.pokegrade.core.pricing.GradingFee>, shipping: Double, sellingPercent: Double) {
+        settings.gradingFees = fees
+        settings.shippingPerCard = shipping
+        settings.sellingFeePercent = sellingPercent
+        feesVersion++
+    }
+
+    fun resetGradingFees() {
+        settings.resetGradingFees()
+        feesVersion++
+    }
+
     fun addToCollection(binder: String, quantity: Int) {
         val id = currentRecordId ?: return
         viewModelScope.launch {

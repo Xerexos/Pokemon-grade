@@ -84,6 +84,9 @@ import com.pokegrade.core.auth.Verdict
 import com.pokegrade.core.grading.GradeResult
 import com.pokegrade.core.pricing.PriceEstimator
 import com.pokegrade.core.pricing.PriceLinks
+import com.pokegrade.core.pricing.GradingFees
+import com.pokegrade.core.pricing.GradingWorthCalculator
+import com.pokegrade.core.pricing.GradingWorth
 import com.pokegrade.core.pricing.EnglishNames
 
 private val GOOD = Color(0xFF16A34A)
@@ -107,6 +110,7 @@ fun ResultScreen(a: Analysis, vm: MainViewModel) {
         GradeCard(a.grade, inSlab = a.slab != null, a = a)
         AuthenticityCard(a, vm)
         PriceCard(a, vm)
+        WorthGradingCard(a, vm)
         CollectionCard(vm)
         AiCard(vm)
         if (vm.dataset.available && vm.shareScans) LabelCard(vm, a.slab)
@@ -449,6 +453,114 @@ private fun PriceCard(a: Analysis, vm: MainViewModel) {
         Text("Compare recent sales:", style = MaterialTheme.typography.labelMedium)
         MarketplaceLinks(a)
     }
+}
+
+/** Is it worth paying to grade this card? Per company, after fees, shipping and selling costs. */
+@Composable
+private fun WorthGradingCard(a: Analysis, vm: MainViewModel) {
+    val card = a.card ?: return
+    val g = a.grade
+    if (a.slab != null || !g.reliable) return
+    var editing by remember { mutableStateOf(false) }
+    var showAll by remember { mutableStateOf(false) }
+    val results = remember(card.id, g.overall, g.gradeLow, g.gradeHigh, vm.feesVersion) {
+        GradingWorthCalculator.evaluate(
+            card, g.overall, g.gradeLow ?: g.overall, g.gradeHigh ?: g.overall,
+            fees = vm.settings.gradingFees,
+            shippingPerCardUsd = vm.settings.shippingPerCard,
+            sellingFeeRate = vm.settings.sellingFeePercent / 100,
+        )
+    }
+    if (results.isEmpty()) return
+    Section("Worth grading?") {
+        val best = results.first()
+        val (color, headline) = when (best.verdict) {
+            GradingWorth.Verdict.WORTH_IT -> GOOD to "Yes, with ${Grader.fromCode(best.grader)?.displayName ?: best.grader}"
+            GradingWorth.Verdict.BORDERLINE -> WARN to "Borderline: only just pays with ${Grader.fromCode(best.grader)?.displayName ?: best.grader}"
+            GradingWorth.Verdict.NOT_WORTH_IT -> BAD to "No: grading costs more than it adds"
+        }
+        Text(headline, color = color, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "Likely grade ${g.rangeLabel() ?: GraderScales.fmt(g.overall)}. Raw it nets about $${PriceEstimator.fmt(best.rawNetUsd)} after selling fees.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.height(8.dp))
+        (if (showAll) results else results.take(3)).forEach { r ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(Grader.fromCode(r.grader)?.displayName ?: r.grader, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Slab ≈ $${PriceEstimator.fmt(r.gradedNetUsd)} · worst case $${PriceEstimator.fmt(r.worstCaseNetUsd)} · cost $${PriceEstimator.fmt(r.costUsd)}" +
+                            if (!r.fee.confirmed) " (fee is a guess)" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    r.warning?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = WARN) }
+                }
+                val c = when (r.verdict) {
+                    GradingWorth.Verdict.WORTH_IT -> GOOD
+                    GradingWorth.Verdict.BORDERLINE -> WARN
+                    GradingWorth.Verdict.NOT_WORTH_IT -> BAD
+                }
+                Text((if (r.expectedGainUsd >= 0) "+" else "−") + "$" + PriceEstimator.fmt(kotlin.math.abs(r.expectedGainUsd)),
+                    color = c, fontWeight = FontWeight.Bold)
+            }
+        }
+        Row {
+            if (results.size > 3) TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Show fewer" else "All ${results.size} graders") }
+            TextButton(onClick = { editing = true }) { Text("Edit fees & costs") }
+        }
+        Text(
+            "Gain = expected slab sale − raw sale − grading fee − shipping, after ${GraderScales.fmt(vm.settings.sellingFeePercent)}% selling fees. " +
+                "Fees as of ${GradingFees.AS_OF}; slab values are rough multipliers, not sales data.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (editing) FeesDialog(vm) { editing = false }
+}
+
+@Composable
+private fun FeesDialog(vm: MainViewModel, onDone: () -> Unit) {
+    val fees = remember { vm.settings.gradingFees.map { it to mutableStateOf(GraderScales.fmt(it.feeUsd)) } }
+    var ship by remember { mutableStateOf(GraderScales.fmt(vm.settings.shippingPerCard)) }
+    var sell by remember { mutableStateOf(GraderScales.fmt(vm.settings.sellingFeePercent)) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Grading fees & costs") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Per-card fee for each company's cheapest tier. Check their current price list before submitting.",
+                    style = MaterialTheme.typography.bodySmall)
+                fees.forEach { (fee, text) ->
+                    OutlinedTextField(
+                        text.value, { v -> text.value = v.filter { it.isDigit() || it == '.' }.take(7) },
+                        label = { Text("${fee.grader} fee ($)" + if (!fee.confirmed) " – guess" else "") },
+                        supportingText = { if (fee.note.isNotBlank()) Text(fee.note) },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                OutlinedTextField(ship, { v -> ship = v.filter { it.isDigit() || it == '.' }.take(6) },
+                    label = { Text("Shipping & insurance per card ($)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(sell, { v -> sell = v.filter { it.isDigit() || it == '.' }.take(5) },
+                    label = { Text("Selling fees (%)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                vm.saveGradingCosts(
+                    fees.map { (fee, text) -> text.value.toDoubleOrNull()?.let { fee.copy(feeUsd = it, confirmed = true) } ?: fee },
+                    ship.toDoubleOrNull() ?: vm.settings.shippingPerCard,
+                    sell.toDoubleOrNull() ?: vm.settings.sellingFeePercent,
+                )
+                onDone()
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { vm.resetGradingFees(); onDone() }) { Text("Reset fees") }
+                TextButton(onClick = onDone) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 /** Add the scanned card to the user's collection. */
