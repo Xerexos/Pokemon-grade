@@ -14,6 +14,8 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.pokegrade.core.ai.AiInspection
 import com.pokegrade.core.ai.ClaudeCardInspector
 import com.pokegrade.core.ai.ClaudeCardIdentifier
+import com.pokegrade.core.catalog.IndexHit
+import com.pokegrade.core.catalog.ScryfallClient
 import com.pokegrade.core.ai.AiCardId
 import com.pokegrade.core.ai.AiInspectionException
 import com.pokegrade.core.pricing.EnglishNames
@@ -84,6 +86,8 @@ data class Analysis(
     val englishMatch: EnglishMatch? = null,
     /** Set when the card was identified by the AI rather than on-phone text reading. */
     val aiId: AiCardId? = null,
+    /** The picture-index match used to identify the card, when text reading couldn't. */
+    val pictureMatch: IndexHit? = null,
 )
 
 /** The English version of a foreign card, found by name and confirmed by artwork. */
@@ -99,7 +103,11 @@ data class EnglishMatch(
  * authenticity checks → price. Everything runs on the phone except the card
  * lookup (TCGdex) and the optional AI opinion.
  */
-class CardAnalyzer(private val catalog: CardCatalog = GameCatalog()) {
+class CardAnalyzer(
+    private val catalog: CardCatalog = GameCatalog(),
+    /** Picture recognition; null turns it off. */
+    val recognizer: CardRecognizer? = null,
+) {
 
     private val grader = CardGrader()
     private val latin = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -149,11 +157,39 @@ class CardAnalyzer(private val catalog: CardCatalog = GameCatalog()) {
 
         onProgress("Looking up ${text.name ?: "card"}…")
         var lookupError: String? = null
-        val ranked = try {
+        var ranked = try {
             withContext(Dispatchers.IO) { catalog.findCandidates(text) }
         } catch (e: Exception) {
             lookupError = "Card lookup failed (${e.message ?: "network error"}). Check your connection."
             emptyList()
+        }
+
+        // Text reading didn't find it: recognise the card from the picture.
+        var picture: IndexHit? = null
+        var pictureEnglish: TcgCard? = null
+        if (ranked.isEmpty() && recognizer != null) {
+            onProgress("Recognising the card from the picture…")
+            val cardForSearch = cardBitmap
+            picture = withContext(Dispatchers.Default) { recognizer.recognize(cardForSearch, text).first }
+            picture?.let { hit ->
+                onProgress("Looking up ${hit.entry.name}…")
+                val found = runCatching { withContext(Dispatchers.IO) { findFromPicture(hit) } }.getOrDefault(emptyList())
+                val lang = text.languages.firstOrNull() ?: "en"
+                when {
+                    hit.isMagic || lang == "en" -> ranked = found
+                    else -> {
+                        // A foreign card with the same artwork as an English one. European prints share
+                        // English numbering, so look for the local print by number; otherwise keep the
+                        // English card as the reference.
+                        pictureEnglish = found.firstOrNull()
+                        ranked = runCatching {
+                            withContext(Dispatchers.IO) {
+                                catalog.findCandidates(text.copy(number = text.number ?: hit.entry.number, setTotal = text.setTotal ?: hit.entry.setTotal.ifBlank { null }))
+                            }
+                        }.getOrDefault(emptyList())
+                    }
+                }
+            }
         }
 
         val candidates = if (ranked.size > 1) {
@@ -161,8 +197,23 @@ class CardAnalyzer(private val catalog: CardCatalog = GameCatalog()) {
             pickByPhoto(cardBitmap, ranked, text)
         } else ranked
         val result = finish(cardBitmap, grade, text, candidates, candidates.firstOrNull(), lookupError, null, onProgress)
-            .copy(slab = slab, slabCode = code)
+            .copy(slab = slab, slabCode = code, pictureMatch = picture)
+        val english = pictureEnglish
+        if (english != null && picture != null && result.card?.language != "en") {
+            val price = PriceEstimator.estimate(english, if (result.grade.reliable) result.grade.overall else null)
+            return result.copy(englishMatch = EnglishMatch(english, picture.score / 2, price))
+        }
         return withEnglish(result, onProgress)
+    }
+
+    /** Database cards for a picture match: the exact Magic printing, or a Pokémon lookup by name and number. */
+    private fun findFromPicture(hit: IndexHit): List<TcgCard> {
+        if (hit.isMagic) {
+            val exact = hit.entry.id?.let { id -> runCatching { catalog.getCard(ScryfallClient.PREFIX + id, ScryfallClient.MAGIC) }.getOrNull() }
+            val others = runCatching { catalog.findCandidates(hit.toParsedText()) }.getOrDefault(emptyList())
+            return listOfNotNull(exact) + others.filter { it.id != exact?.id }
+        }
+        return catalog.findCandidates(hit.toParsedText())
     }
 
     /**
@@ -272,7 +323,7 @@ class CardAnalyzer(private val catalog: CardCatalog = GameCatalog()) {
     suspend fun withCard(a: Analysis, card: TcgCard, onProgress: (String) -> Unit = {}): Analysis {
         val candidates = if (a.candidates.any { it.id == card.id }) a.candidates else listOf(card) + a.candidates
         val result = finish(a.cardBitmap, a.grade, a.text, candidates, card, null, a.back, onProgress)
-            .copy(slab = a.slab, frontGrade = a.frontGrade, slabCode = a.slabCode, aiId = a.aiId)
+            .copy(slab = a.slab, frontGrade = a.frontGrade, slabCode = a.slabCode, aiId = a.aiId, pictureMatch = a.pictureMatch)
         val ai = a.aiId
         val hint = if (ai != null && ai.englishName.isNotBlank() && ai.printedName == card.name) ai.englishName else null
         return withEnglish(result, onProgress, hint)
@@ -306,7 +357,7 @@ class CardAnalyzer(private val catalog: CardCatalog = GameCatalog()) {
         return finish(a.cardBitmap, combined, a.text, a.candidates, a.card, a.lookupError, back) {}
             .copy(slab = a.slab, frontGrade = front, slabCode = a.slabCode, englishMatch = a.englishMatch?.let { m ->
                 m.copy(price = PriceEstimator.estimate(m.card, if (combined.reliable) combined.overall else null))
-            }, aiId = a.aiId)
+            }, aiId = a.aiId, pictureMatch = a.pictureMatch)
     }
 
     private suspend fun finish(
@@ -456,8 +507,10 @@ class CardAnalyzer(private val catalog: CardCatalog = GameCatalog()) {
         l.text.count { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HANGUL }
     }
 
-    private suspend fun loadReference(card: TcgCard): RgbImage? =
-        loadImage(card.images.small ?: card.images.large ?: return null)
+    private suspend fun loadReference(card: TcgCard): RgbImage? {
+        val url = card.images.small ?: card.images.large ?: return null
+        return loadImage(url)
+    }
 
     private suspend fun loadImage(url: String): RgbImage? {
         if (referenceCache.containsKey(url)) return referenceCache[url]

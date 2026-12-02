@@ -162,6 +162,11 @@ private fun Header(a: Analysis, vm: MainViewModel) {
                 }
                 Text(a.lookupError ?: "No database match found.", style = MaterialTheme.typography.bodySmall, color = WARN)
             }
+            a.pictureMatch?.let { hit ->
+                Text("Recognised from the picture (${hit.percent}% match)" +
+                    (if (a.card == null || a.card.name != hit.entry.name) ": ${hit.entry.name} · ${hit.entry.setName} #${hit.entry.number}" else ""),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
             a.aiId?.let { id ->
                 Text("Identified by AI" + (if (id.englishName.isNotBlank() && id.englishName != (a.card?.name ?: id.printedName)) ": ${id.englishName}" else ""),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -722,6 +727,7 @@ private fun OcrDebug(a: Analysis) {
 private fun MarketplaceLinks(a: Analysis) {
     val ctx = LocalContext.current
     val english = a.englishMatch?.card?.name ?: a.aiId?.englishName?.takeIf { it.isNotBlank() }
+        ?: a.pictureMatch?.takeIf { a.card == null }?.entry?.name
     val query = remember(a.card?.id, a.text, a.slab, english) { PriceLinks.query(a.text, a.card, a.slab, english) }
     Text("Searching for: $query", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

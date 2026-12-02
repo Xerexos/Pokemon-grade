@@ -23,6 +23,7 @@ import com.pokegrade.core.ai.AiInspection
 import com.pokegrade.core.catalog.CardBrief
 import com.pokegrade.core.catalog.TcgCard
 import kotlinx.coroutines.launch
+import com.pokegrade.app.analysis.CardRecognizer
 
 sealed interface Screen {
     data object Consent : Screen
@@ -47,6 +48,14 @@ sealed interface UploadState {
     data object Uploading : UploadState
     data class Done(val scanId: String) : UploadState
     data class Failed(val message: String) : UploadState
+}
+
+/** The optional Magic picture index. */
+sealed interface MagicIndexState {
+    data object NotDownloaded : MagicIndexState
+    data class Downloading(val progress: Float) : MagicIndexState
+    data class Ready(val cards: Int, val built: String) : MagicIndexState
+    data class Failed(val message: String) : MagicIndexState
 }
 
 sealed interface PsaState {
@@ -96,7 +105,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var referenceVersion by mutableStateOf(0)
         private set
 
-    private val analyzer = CardAnalyzer()
+    private val recognizer = CardRecognizer(app)
+    private val analyzer = CardAnalyzer(recognizer = recognizer)
+
+    var magicIndex by mutableStateOf<MagicIndexState>(MagicIndexState.NotDownloaded)
+        private set
+    val hasPokemonIndex: Boolean by lazy { recognizer.hasPokemonIndex }
+
+    /** Reads the Magic index's status (opens it, so call it off the main screen's first frame). */
+    fun refreshMagicIndex() {
+        if (magicIndex is MagicIndexState.Downloading) return
+        viewModelScope.launch {
+            val info = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { recognizer.magicInfo() }
+            magicIndex = info?.let { MagicIndexState.Ready(it.first, it.second) } ?: MagicIndexState.NotDownloaded
+        }
+    }
+
+    fun downloadMagicIndex() {
+        if (magicIndex is MagicIndexState.Downloading) return
+        magicIndex = MagicIndexState.Downloading(-1f)
+        viewModelScope.launch {
+            magicIndex = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    recognizer.downloadMagic { p -> magicIndex = MagicIndexState.Downloading(p) }
+                    recognizer.magicInfo()
+                }?.let { MagicIndexState.Ready(it.first, it.second) } ?: MagicIndexState.Failed("The download didn't open.")
+            } catch (e: Exception) {
+                MagicIndexState.Failed(e.message ?: "Download failed.")
+            }
+        }
+    }
+
+    fun deleteMagicIndex() {
+        recognizer.deleteMagic()
+        magicIndex = MagicIndexState.NotDownloaded
+    }
     private var last: Analysis? = null
 
     // ------------------------------------------------- history & collection
@@ -424,6 +467,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openSettings() {
         settingsMessage = null
+        refreshMagicIndex()
         if (shareScans) loadAnonymousId()
         screen = Screen.Settings
     }

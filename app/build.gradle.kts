@@ -21,7 +21,12 @@ android {
         // Every CI build gets a higher version code so Play accepts it as an update.
         versionCode = ciVersionCode ?: 1
         versionName = System.getenv("VERSION_NAME") ?: "1.0"
+        // Phones only: leaves out the x86 emulator copies of the native libraries (ML Kit, MediaPipe).
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
+
+    // The image model is memory-mapped, so it must be stored uncompressed.
+    androidResources { noCompress += "tflite" }
 
     signingConfigs {
         if (uploadKeystore != null) {
@@ -88,6 +93,8 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     // Slab label barcodes / QR codes (cert numbers).
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // Image fingerprints for recognising cards from the picture.
+    implementation("com.google.mediapipe:tasks-vision:${providers.gradleProperty("mediapipeVersion").getOrElse("latest.release")}")
     // Japanese, Chinese and Korean text, built into the app so they work offline
     // right after install (the Play-services versions download later and can fail silently).
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")

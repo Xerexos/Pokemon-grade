@@ -1,0 +1,53 @@
+name: Build card picture index
+
+# Builds the picture indexes the app uses to recognise cards from a photo and
+# publishes them on the "card-index" release:
+#   pokemon_index.bin.gz  bundled into every app build
+#   magic_index.bin.gz    downloaded in the app on request (Settings)
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - tools/index/**
+      - app/src/main/assets/card_embedder.tflite
+      - .github/workflows/card-index.yml
+  schedule:
+    # Monthly, to pick up new sets.
+    - cron: "17 4 3 * *"
+
+permissions:
+  contents: write
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        game: [pokemon, magic]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libgles2
+          pip install mediapipe==1.2.3 numpy pillow
+
+      - name: Build ${{ matrix.game }} index
+        run: python tools/index/build_card_index.py ${{ matrix.game }} --out ${{ matrix.game }}_index.bin.gz --workers ${{ matrix.game == 'magic' && 8 || 16 }}
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Both jobs may get here at once; whichever creates the release first wins.
+          gh release view card-index >/dev/null 2>&1 || \
+            gh release create card-index --title "Card picture index" --latest=false \
+              --notes "Picture indexes for recognising cards from a photo. Built by .github/workflows/card-index.yml." || \
+            (sleep 10; gh release view card-index >/dev/null)
+          gh release upload card-index ${{ matrix.game }}_index.bin.gz --clobber

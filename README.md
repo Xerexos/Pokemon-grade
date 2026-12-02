@@ -57,6 +57,18 @@ Cards are looked up in their own language. The language is detected from the tex
 - **Identify with AI**: if the app can't read or find the card (or finds the wrong one), tap **Identify with AI** under the card name. Claude's vision model reads the card in any language and returns its printed name, **English name**, language, set and number, and the app looks it up from those. It needs your Anthropic API key and costs a few cents per card.
 - **English version**: for non-English Pokémon cards, the app translates the name, searches the English printings and keeps the one whose official artwork best matches your photo (at least 50% similar). It shows that card with its English price as a reference, and the marketplace buttons search with the English name. No AI needed.
 
+### Recognition from the picture (no AI, no internet needed for the match)
+
+When the text reader can't identify a card, the app compares the photo with a **picture index** of every English Pokémon card (about 20,800). Each card is stored as two image fingerprints, the whole card and the artwork, from Google's MediaPipe image model (`app/src/main/assets/card_embedder.tflite`). That's about 13 MB in the app.
+
+- In tests with 2,240 cards and simulated phone photos (tilt, glare, blur, colour casts), the right card came first 99.5% of the time and was in the top 5 every time.
+- A picture match is only used on its own if it's strong. A weaker match is used when the collector number or name the phone read agrees with it.
+- The results show "Recognised from the picture (NN% match)".
+- For non-English cards with the same artwork as an English print, the English card is shown as the **English version**, with its price.
+- **Magic**: in Settings, tap **Download Magic recognition** for an index of every Magic artwork (about 25 MB).
+
+The indexes are built by `.github/workflows/card-index.yml` (monthly, or by hand) with `tools/index/build_card_index.py` and published on the `card-index` release. App builds include the latest Pokémon index. Pokémon card images and data come from [pokemon-tcg-data](https://github.com/PokemonTCG/pokemon-tcg-data), Magic from [Scryfall](https://scryfall.com).
+
 ## Prices for cards without database data
 
 Some cards have no price in TCGdex, for example most mainland-China (Simplified Chinese) cards. For those, the price section offers **eBay sold**, **eBay for sale** and **PriceCharting** buttons, searched with an English phrase:

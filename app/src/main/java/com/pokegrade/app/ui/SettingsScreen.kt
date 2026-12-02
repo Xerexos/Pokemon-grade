@@ -25,6 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.pokegrade.app.MainViewModel
+import com.pokegrade.app.MagicIndexState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LinearProgressIndicator
 
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
@@ -70,6 +74,36 @@ fun SettingsScreen(vm: MainViewModel) {
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
         )
+
+        Text("Card recognition from the picture", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (vm.hasPokemonIndex) "Pokémon: built in. Cards the text reader can't identify are recognised from their artwork."
+            else "Pokémon: this build doesn't include the picture index yet.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        when (val m = vm.magicIndex) {
+            MagicIndexState.NotDownloaded -> {
+                Text("Magic: The Gathering: optional download (about 25 MB).", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = vm::downloadMagicIndex) { Text("Download Magic recognition") }
+            }
+            is MagicIndexState.Downloading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                if (m.progress >= 0f) LinearProgressIndicator(progress = { m.progress }, modifier = Modifier.weight(1f))
+                else LinearProgressIndicator(modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
+                Text(if (m.progress >= 0f) "${(m.progress * 100).toInt()}%" else "Downloading…", style = MaterialTheme.typography.bodySmall)
+            }
+            is MagicIndexState.Ready -> {
+                Text("Magic: The Gathering: downloaded (${"%,d".format(m.cards)} artworks, built ${m.built}).", style = MaterialTheme.typography.bodySmall)
+                Row {
+                    TextButton(onClick = vm::downloadMagicIndex) { Text("Update") }
+                    TextButton(onClick = vm::deleteMagicIndex) { Text("Remove") }
+                }
+            }
+            is MagicIndexState.Failed -> {
+                Text(m.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick = vm::downloadMagicIndex) { Text("Try again") }
+            }
+        }
 
         Text("Reference back", style = MaterialTheme.typography.titleMedium)
         val hasRef = remember(vm.referenceVersion) { vm.settings.referenceBack != null }

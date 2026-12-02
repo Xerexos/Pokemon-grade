@@ -12,3 +12,5 @@ __pycache__/
 *.pyc
 app/google-services.json
 serviceAccount*.json
+# Built by the card-index workflow and downloaded at build time.
+app/src/main/assets/pokemon_index.bin.gz
