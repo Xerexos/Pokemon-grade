@@ -80,6 +80,17 @@ object PriceLinks {
 
     /** The search phrase, e.g. "pokemon chinese Hisuian Growlithe 020" or "pokemon chinese Captain Pikachu 701 DSG 10". */
     fun query(text: ParsedCardText, card: TcgCard?, slab: SlabLabel?): String {
+        if (card?.id?.startsWith("mtg:") == true || text.isMagic) {
+            val parts = mutableListOf("mtg")
+            (card?.name ?: text.name)?.let(parts::add)
+            (card?.set?.id ?: text.mtg?.setCode)?.let { parts += it.uppercase() }
+            (card?.number ?: text.mtg?.number)?.let(parts::add)
+            if (slab != null) {
+                (slab.grader?.name ?: slab.company)?.let(parts::add)
+                slab.grade?.let { parts += if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }
+            }
+            return parts.joinToString(" ")
+        }
         val lang = card?.language ?: text.languages.firstOrNull() ?: "en"
         val labelName = slab?.description?.firstOrNull { line ->
             line.none { it.isDigit() } && line.length > 3 && line !in setOf("CHN", "JPN", "KOR", "ENG")

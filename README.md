@@ -35,6 +35,14 @@ Or build it yourself:
 ./gradlew :core:test                # unit tests (LIVE_API=1 also runs live TCGdex lookups)
 ```
 
+## Magic: The Gathering
+
+Magic cards are detected automatically from their text: type lines like "Creature —", keywords, and the Wizards of the Coast copyright. They're looked up on [Scryfall](https://scryfall.com), which provides every printing with TCGplayer (USD) and Cardmarket (EUR) prices.
+
+- The exact printing is found from the set code and collector number at the bottom-left (e.g. "M10 • EN", "0146 C"), falling back to the card name.
+- Grading, the worth-grading calculator, the collection and the marketplace links all work for Magic. The back-of-card fake check only knows Pokémon backs.
+- In "Search for the card", pick **Magic: The Gathering** to search Scryfall.
+
 ## Languages
 
 Cards are looked up in their own language. The language is detected from the text: kana means Japanese, Hangul means Korean, Chinese characters mean Chinese, and words like "Schwäche" or "Faiblesse" identify European languages. Supported: English, Japanese, French, German, Spanish, Italian, Portuguese, Korean, Chinese (Traditional and Simplified), Indonesian and Thai.

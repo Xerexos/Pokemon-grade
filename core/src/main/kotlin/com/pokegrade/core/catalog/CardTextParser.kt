@@ -17,7 +17,11 @@ data class ParsedCardText(
     val allText: String,
     /** TCGdex language codes to search, most likely first (e.g. ["ja"], ["de", "en"]). */
     val languages: List<String> = listOf("en"),
-)
+    /** Set when the card is Magic: The Gathering rather than Pokémon. */
+    val mtg: MtgText? = null,
+) {
+    val isMagic get() = mtg != null
+}
 
 /**
  * Pulls the card name, HP and collector number out of ML Kit OCR output.
@@ -112,6 +116,10 @@ object CardTextParser {
 
     fun parse(lines: List<OcrLine>): ParsedCardText {
         val all = lines.joinToString("\n") { it.text }
+        if (MtgTextParser.isMagic(all)) {
+            val m = MtgTextParser.parse(lines)
+            return ParsedCardText(name = m.name, hp = null, number = m.number, setTotal = null, allText = all, languages = listOf("en"), mtg = m)
+        }
 
         // Collector number: prefer the bottom of the card.
         val numberMatch = lines.filter { it.top > 0.75 }.firstNotNullOfOrNull { NUMBER.find(it.text) }
@@ -201,8 +209,14 @@ object CardTextParser {
      * that matches the card's script and the numbers from whichever read them.
      */
     fun combine(readers: Map<String, List<OcrLine>>): ParsedCardText {
-        val parsed = readers.mapValues { parse(it.value) }
         val allText = readers.values.flatten().joinToString("\n") { it.text }
+        // Magic cards: the Latin reader is the right one.
+        if (MtgTextParser.isMagic(allText)) {
+            return parse(readers["latin"]?.takeIf { it.isNotEmpty() } ?: readers.values.flatten()).let {
+                if (it.isMagic) it else it.copy(mtg = MtgTextParser.parse(readers.values.flatten()))
+            }
+        }
+        val parsed = readers.mapValues { parse(it.value) }
         val languages = detectLanguages(allText)
         val order = when (languages.first()) {
             "ja" -> listOf("ja", "zh", "ko", "latin")

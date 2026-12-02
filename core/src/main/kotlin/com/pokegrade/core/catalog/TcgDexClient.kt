@@ -17,7 +17,8 @@ import java.net.URLEncoder
 /** A search hit before we fetch full details. */
 @Serializable
 data class CardBrief(val id: String, val name: String, val localId: String, val image: String?, val language: String = "en") {
-    val smallImage get() = image?.let { "$it/low.jpg" }
+    /** TCGdex images need a size suffix; other sources (Scryfall) give full URLs. */
+    val smallImage get() = image?.let { if (it.contains(".jpg") || it.contains(".png")) it else "$it/low.jpg" }
 }
 
 /**
@@ -169,7 +170,7 @@ interface CardCatalog {
 
 /** Languages TCGdex supports, with display names. */
 val CARD_LANGUAGES = linkedMapOf(
-    "en" to "English", "ja" to "Japanese", "fr" to "French", "de" to "German", "es" to "Spanish",
+    "en" to "English", "mtg" to "Magic: The Gathering", "ja" to "Japanese", "fr" to "French", "de" to "German", "es" to "Spanish",
     "it" to "Italian", "pt" to "Portuguese", "ko" to "Korean", "zh-tw" to "Chinese (Trad.)",
     "zh-cn" to "Chinese (Simp.)", "id" to "Indonesian", "th" to "Thai",
 )

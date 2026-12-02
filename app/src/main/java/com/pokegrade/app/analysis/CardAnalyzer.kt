@@ -27,6 +27,8 @@ import com.pokegrade.core.catalog.OcrLine
 import com.pokegrade.core.catalog.ParsedCardText
 import com.pokegrade.core.catalog.TcgCard
 import com.pokegrade.core.catalog.TcgDexClient
+import com.pokegrade.core.catalog.GameCatalog
+import com.pokegrade.core.catalog.isMagic
 import com.pokegrade.core.grading.CardGrader
 import com.pokegrade.core.grading.GradeResult
 import com.pokegrade.core.grading.SlabLabel
@@ -81,7 +83,7 @@ data class Analysis(
  * authenticity checks → price. Everything runs on the phone except the card
  * lookup (TCGdex) and the optional AI opinion.
  */
-class CardAnalyzer(private val catalog: CardCatalog = TcgDexClient()) {
+class CardAnalyzer(private val catalog: CardCatalog = GameCatalog()) {
 
     private val grader = CardGrader()
     private val latin = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -194,7 +196,9 @@ class CardAnalyzer(private val catalog: CardCatalog = TcgDexClient()) {
         val back = withContext(Dispatchers.Default) {
             val located = grader.locateCard(downscale(photo, GRADER_SIZE).toRgbImage())
             val features = BackChecker.features(located.card)
-            val checks = if (a.card?.language in ASIAN_BACKS) {
+            val checks = if (a.card?.isMagic == true || a.text.isMagic) {
+                mutableListOf(AuthCheck("Back design", CheckStatus.SKIPPED, "The back check only knows Pokémon card backs.", 1.5))
+            } else if (a.card?.language in ASIAN_BACKS) {
                 // Japanese/Chinese/Korean cards use a different back design.
                 mutableListOf(AuthCheck("Back design", CheckStatus.SKIPPED, "The back check only knows the international (English/European) back.", 1.5))
             } else BackChecker.check(features, reference).toMutableList()

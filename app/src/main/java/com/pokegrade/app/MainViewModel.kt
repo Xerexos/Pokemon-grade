@@ -296,7 +296,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openSearch() {
         search = SearchState.Open(
             query = last?.text?.name.orEmpty(),
-            language = last?.card?.language ?: last?.text?.languages?.firstOrNull() ?: "en",
+            language = if (last?.card?.id?.startsWith("mtg:") == true || last?.text?.isMagic == true) "mtg"
+            else last?.card?.language ?: last?.text?.languages?.firstOrNull() ?: "en",
         )
         if ((search as SearchState.Open).query.isNotBlank()) runSearch()
     }

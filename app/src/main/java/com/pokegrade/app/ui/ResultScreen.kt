@@ -143,6 +143,10 @@ private fun Header(a: Analysis, vm: MainViewModel) {
             if (c != null) {
                 Text(c.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("${c.set.name} · #${c.number}/${c.set.printedTotal ?: "?"}", style = MaterialTheme.typography.bodyMedium)
+                if (c.id.startsWith("mtg:")) {
+                    Text("Magic: The Gathering" + (c.subtypes.firstOrNull()?.let { " · $it" } ?: ""),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
                 if (c.language != "en") {
                     Text("${CARD_LANGUAGES[c.language] ?: c.language} card", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary)
