@@ -324,11 +324,20 @@ private fun CameraPreview(onPhoto: (Bitmap) -> Unit, hint: String) {
             // Full-resolution option for high-megapixel sensors.
             val sensorMp = cameras.firstOrNull { it.id == selectedId }?.megapixels ?: 0.0
             if (sensorMp >= 20) {
-                FilterChip(
-                    selected = highRes,
-                    onClick = { highRes = !highRes; prefs.edit().putBoolean("camera_high_res", highRes).apply(); lastMp = null },
-                    label = { Text(if (highRes) "${"%.0f".format(sensorMp)} MP" else "12 MP") },
-                )
+                // Two clear options instead of one toggle.
+                listOf(false to "12 MP", true to "${"%.0f".format(sensorMp)} MP").forEach { (hi, label) ->
+                    FilterChip(
+                        selected = highRes == hi,
+                        onClick = {
+                            if (highRes != hi) {
+                                highRes = hi
+                                prefs.edit().putBoolean("camera_high_res", hi).apply()
+                                lastMp = null
+                            }
+                        },
+                        label = { Text(label) },
+                    )
+                }
             }
             if (camera?.cameraInfo?.hasFlashUnit() == true) {
                 IconButton(onClick = { torch = !torch; camera?.cameraControl?.enableTorch(torch) }) {

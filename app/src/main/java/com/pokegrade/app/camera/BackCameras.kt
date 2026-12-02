@@ -61,6 +61,11 @@ object BackCameras {
     private fun describe(info: CameraInfo): BackCamera {
         val c2 = Camera2CameraInfo.from(info)
         val pixels = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+        // Phones with 50-200 MP sensors often report a binned (e.g. 12 MP) array here
+        // and list the full size separately as "maximum resolution" (Android 12+).
+        val maxPixels = if (android.os.Build.VERSION.SDK_INT >= 31) {
+            c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION)
+        } else null
         val physical = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
         val focal = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
         val minFocus = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
@@ -71,7 +76,7 @@ object BackCameras {
         } else null
         return BackCamera(
             id = c2.cameraId,
-            megapixels = if (pixels != null) pixels.width.toDouble() * pixels.height / 1_000_000 else 0.0,
+            megapixels = listOfNotNull(pixels, maxPixels).maxOfOrNull { it.width.toDouble() * it.height / 1_000_000 } ?: 0.0,
             equivalentFocalMm = eq,
             autofocus = minFocus > 0f,
         )
