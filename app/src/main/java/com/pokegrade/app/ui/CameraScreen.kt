@@ -67,7 +67,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Style
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.core.content.FileProvider
@@ -177,7 +177,7 @@ fun CameraScreen(
             }
             Row {
                 onCollection?.let { open ->
-                    IconButton(onClick = open) { Icon(Icons.Default.Collections, "My cards", tint = Color.White) }
+                    IconButton(onClick = open) { Icon(Icons.Default.Style, "My cards", tint = Color.White) }
                 }
                 IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings", tint = Color.White) }
             }

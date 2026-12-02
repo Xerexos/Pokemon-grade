@@ -30,7 +30,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.FlipToBack
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
@@ -101,7 +101,7 @@ fun ResultScreen(a: Analysis, vm: MainViewModel) {
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Results", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-            IconButton(onClick = vm::openCollection) { Icon(Icons.Default.Collections, "My cards") }
+            IconButton(onClick = vm::openCollection) { Icon(Icons.Default.Style, "My cards") }
             IconButton(onClick = vm::openSettings) { Icon(Icons.Default.Settings, "Settings") }
         }
         Header(a, vm)
