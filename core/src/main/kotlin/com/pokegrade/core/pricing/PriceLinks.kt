@@ -79,7 +79,8 @@ object PriceLinks {
     )
 
     /** The search phrase, e.g. "pokemon chinese Hisuian Growlithe 020" or "pokemon chinese Captain Pikachu 701 DSG 10". */
-    fun query(text: ParsedCardText, card: TcgCard?, slab: SlabLabel?): String {
+    /** @param englishName the card's English name when already known (from the AI or an English match). */
+    fun query(text: ParsedCardText, card: TcgCard?, slab: SlabLabel?, englishName: String? = null): String {
         if (card?.id?.startsWith("mtg:") == true || text.isMagic) {
             val parts = mutableListOf("mtg")
             (card?.name ?: text.name)?.let(parts::add)
@@ -97,9 +98,10 @@ object PriceLinks {
         }
         val name = when {
             card != null && lang == "en" -> card.name
-            card != null -> EnglishNames.translate(card.name) ?: card.name
+            card != null -> englishName ?: EnglishNames.translate(card.name) ?: card.name
             labelName != null -> labelName.lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
-            text.name != null -> EnglishNames.translate(text.name) ?: text.name
+            text.name != null -> englishName ?: EnglishNames.translate(text.name) ?: text.name
+            englishName != null -> englishName
             else -> null
         }
         val number = card?.number

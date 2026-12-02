@@ -391,6 +391,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Progress text while the AI identifies the card, or null. */
+    var identifying by mutableStateOf<String?>(null)
+        private set
+    var identifyError by mutableStateOf<String?>(null)
+        private set
+
+    /** Recognise the card from the photo alone (any language) and look it up again. */
+    fun identifyWithAi() {
+        val current = last ?: return
+        if (!settings.hasAi || identifying != null) return
+        identifyError = null
+        identifying = "Asking the AI to identify the card…"
+        viewModelScope.launch {
+            try {
+                val result = analyzer.identifyWithAi(settings.anthropicApiKey, current) { identifying = it }
+                ai = AiState.Idle
+                show(result)
+                if (result.card == null && result.englishMatch == null) {
+                    identifyError = "The AI read it as \"${result.aiId?.englishName ?: result.text.name}\", but the database has no match. " +
+                        "Use the marketplace buttons for a price."
+                }
+            } catch (e: Exception) {
+                identifyError = e.message ?: "AI identification failed."
+            } finally {
+                identifying = null
+            }
+        }
+    }
+
     // ---------------------------------------------------------- navigation
 
     fun openSettings() {
@@ -480,6 +509,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         last = a
         screen = Screen.Result(a)
         record(a)
-        if (fresh) { psa = PsaState.Idle; checkPsa() }
+        if (fresh) { psa = PsaState.Idle; identifyError = null; checkPsa() }
     }
 }

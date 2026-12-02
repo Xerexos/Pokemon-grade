@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
@@ -80,6 +81,7 @@ import com.pokegrade.app.UploadState
 import com.pokegrade.app.data.LabelType
 import com.pokegrade.app.data.ScanLabel
 import com.pokegrade.app.analysis.Analysis
+import com.pokegrade.app.analysis.EnglishMatch
 import com.pokegrade.core.auth.CheckStatus
 import com.pokegrade.core.auth.Verdict
 import com.pokegrade.core.grading.GradeResult
@@ -111,6 +113,7 @@ fun ResultScreen(a: Analysis, vm: MainViewModel) {
         GradeCard(a.grade, inSlab = a.slab != null, a = a)
         AuthenticityCard(a, vm)
         PriceCard(a, vm)
+        a.englishMatch?.let { EnglishVersion(it, vm) }
         WorthGradingCard(a, vm)
         CollectionCard(vm)
         AiCard(vm)
@@ -159,9 +162,14 @@ private fun Header(a: Analysis, vm: MainViewModel) {
                 }
                 Text(a.lookupError ?: "No database match found.", style = MaterialTheme.typography.bodySmall, color = WARN)
             }
+            a.aiId?.let { id ->
+                Text("Identified by AI" + (if (id.englishName.isNotBlank() && id.englishName != (a.card?.name ?: id.printedName)) ": ${id.englishName}" else ""),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
             TextButton(onClick = vm::openSearch) {
                 Icon(Icons.Default.Search, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Search for the card")
             }
+            IdentifyWithAi(a, vm)
             if (a.candidates.size > 1) {
                 Box {
                     TextButton(onClick = { menu = true }) { Text("Other close matches (${a.candidates.size - 1})") }
@@ -438,6 +446,59 @@ private fun AuthenticityCard(a: Analysis, vm: MainViewModel) {
     }
 }
 
+/** Offers AI recognition when the card wasn't found (or doesn't look right). */
+@Composable
+private fun IdentifyWithAi(a: Analysis, vm: MainViewModel) {
+    val busy = vm.identifying
+    when {
+        busy != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(busy, style = MaterialTheme.typography.bodySmall)
+        }
+        a.aiId != null -> {}
+        !vm.settings.hasAi -> if (a.card == null) {
+            Text("Add an Anthropic API key in Settings to identify cards from the picture.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        else -> TextButton(onClick = vm::identifyWithAi) {
+            Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
+            Text(if (a.card == null) "Identify with AI" else "Wrong card? Identify with AI")
+        }
+    }
+    vm.identifyError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = WARN) }
+}
+
+/** The English printing of a foreign card, with its price as a reference. */
+@Composable
+private fun EnglishVersion(m: EnglishMatch, vm: MainViewModel) {
+    Section("English version") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(m.card.images.small, "English card", Modifier.width(56.dp).height(78.dp).clip(RoundedCornerShape(4.dp)))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(m.card.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("${m.card.set.name} · #${m.card.number}", style = MaterialTheme.typography.bodySmall)
+                Text("Artwork match ${(m.similarity * 100).toInt()}%", style = MaterialTheme.typography.bodySmall,
+                    color = if (m.similarity >= 0.72) GOOD else WARN)
+            }
+            m.price?.estimatedValueUsd?.let {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("$" + PriceEstimator.fmt(it), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("English price", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Foreign prints often sell for a different amount than the English one; use this as a reference, " +
+                "not the value of your card.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(onClick = { vm.chooseCard(m.card) }) { Text("Use the English card instead") }
+    }
+}
+
 @Composable
 private fun PriceCard(a: Analysis, vm: MainViewModel) {
     val card = a.card
@@ -660,7 +721,8 @@ private fun OcrDebug(a: Analysis) {
 @Composable
 private fun MarketplaceLinks(a: Analysis) {
     val ctx = LocalContext.current
-    val query = remember(a.card?.id, a.text, a.slab) { PriceLinks.query(a.text, a.card, a.slab) }
+    val english = a.englishMatch?.card?.name ?: a.aiId?.englishName?.takeIf { it.isNotBlank() }
+    val query = remember(a.card?.id, a.text, a.slab, english) { PriceLinks.query(a.text, a.card, a.slab, english) }
     Text("Searching for: $query", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PriceLinks.links(query).forEach { link ->

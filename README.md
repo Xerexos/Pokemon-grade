@@ -52,6 +52,11 @@ Cards are looked up in their own language. The language is detected from the tex
 - Japanese, Chinese and Korean text models download through Google Play services after install.
 - The back check only knows the international back, so it's skipped for Asian cards.
 
+## Identifying cards from the picture
+
+- **Identify with AI**: if the app can't read or find the card (or finds the wrong one), tap **Identify with AI** under the card name. Claude's vision model reads the card in any language and returns its printed name, **English name**, language, set and number, and the app looks it up from those. It needs your Anthropic API key and costs a few cents per card.
+- **English version**: for non-English Pokémon cards, the app translates the name, searches the English printings and keeps the one whose official artwork best matches your photo (at least 50% similar). It shows that card with its English price as a reference, and the marketplace buttons search with the English name. No AI needed.
+
 ## Prices for cards without database data
 
 Some cards have no price in TCGdex, for example most mainland-China (Simplified Chinese) cards. For those, the price section offers **eBay sold**, **eBay for sale** and **PriceCharting** buttons, searched with an English phrase:
