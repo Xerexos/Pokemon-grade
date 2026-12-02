@@ -571,21 +571,37 @@ private fun PriceCard(a: Analysis, vm: MainViewModel) {
 /** Is it worth paying to grade this card? Per company, after fees, shipping and selling costs. */
 @Composable
 private fun WorthGradingCard(a: Analysis, vm: MainViewModel) {
-    val card = a.card ?: return
     val g = a.grade
-    if (a.slab != null || !g.reliable) return
     var editing by remember { mutableStateOf(false) }
     var showAll by remember { mutableStateOf(false) }
-    val results = remember(card.id, g.overall, g.gradeLow, g.gradeHigh, vm.feesVersion) {
-        GradingWorthCalculator.evaluate(
-            card, g.overall, g.gradeLow ?: g.overall, g.gradeHigh ?: g.overall,
-            fees = vm.settings.gradingFees,
-            shippingPerCardUsd = vm.settings.shippingPerCard,
-            sellingFeeRate = vm.settings.sellingFeePercent / 100,
-        )
+    fun evaluate(c: com.pokegrade.core.catalog.TcgCard) = GradingWorthCalculator.evaluate(
+        c, g.overall, g.gradeLow ?: g.overall, g.gradeHigh ?: g.overall,
+        fees = vm.settings.gradingFees,
+        shippingPerCardUsd = vm.settings.shippingPerCard,
+        sellingFeeRate = vm.settings.sellingFeePercent / 100,
+    )
+    // Use the card's own prices; if it has none, the English version's.
+    val (results, usedEnglish) = remember(a.card?.id, a.englishMatch?.card?.id, g.overall, g.gradeLow, g.gradeHigh, vm.feesVersion) {
+        val own = a.card?.let { evaluate(it) }.orEmpty()
+        val english = a.englishMatch?.card
+        if (own.isEmpty() && english != null && g.reliable) evaluate(english) to true else own to false
     }
-    if (results.isEmpty()) return
+    val reason = when {
+        a.slab != null -> "This card is already graded."
+        !g.reliable -> "The photo couldn't be graded reliably, so there's no grade to work from. Retake it on a dark, plain surface without glare."
+        a.card == null && a.englishMatch == null -> "The card wasn't found in the database, so there's no market price to compare grading costs against."
+        results.isEmpty() -> "There's no market price for this card in the database, so grading costs can't be compared. Check the eBay sold prices above."
+        else -> null
+    }
+    if (reason != null) {
+        Section("Worth grading?") { Text(reason, style = MaterialTheme.typography.bodySmall) }
+        return
+    }
     Section("Worth grading?") {
+        if (usedEnglish) {
+            Text("Based on the English version's price; foreign prints can sell for more or less.",
+                style = MaterialTheme.typography.bodySmall, color = WARN)
+        }
         val best = results.first()
         val (color, headline) = when (best.verdict) {
             GradingWorth.Verdict.WORTH_IT -> GOOD to "Yes, with ${Grader.fromCode(best.grader)?.displayName ?: best.grader}"
