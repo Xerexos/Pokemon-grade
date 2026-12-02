@@ -66,9 +66,6 @@ jobs:
             echo "No picture index published yet: building without picture recognition"
           fi
 
-      - name: Show the image-model library version
-        run: ./gradlew :app:dependencies --configuration releaseRuntimeClasspath | grep -m3 "mediapipe" || true
-
       - name: Build APK and Play bundle
         env:
           UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}

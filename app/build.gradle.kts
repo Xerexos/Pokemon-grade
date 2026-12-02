@@ -94,7 +94,7 @@ dependencies {
     // Slab label barcodes / QR codes (cert numbers).
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     // Image fingerprints for recognising cards from the picture.
-    implementation("com.google.mediapipe:tasks-vision:${providers.gradleProperty("mediapipeVersion").getOrElse("latest.release")}")
+    implementation("com.google.mediapipe:tasks-vision:${providers.gradleProperty("mediapipeVersion").getOrElse("1.2.3")}")
     // Japanese, Chinese and Korean text, built into the app so they work offline
     // right after install (the Play-services versions download later and can fail silently).
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")

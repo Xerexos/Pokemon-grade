@@ -40,7 +40,7 @@ import mediapipe as mp
 from mediapipe.tasks import python as mpt
 from mediapipe.tasks.python import vision
 
-UA = {"User-Agent": "PokeGrade-index-builder/1.0"}
+UA = {"User-Agent": "PokeGrade-index-builder/1.0", "Accept": "*/*"}
 # Same boxes the app crops (CardIndex.kt). Full card, then the artwork area.
 VIEWS = [(0.0, 0.0, 1.0, 1.0), (0.08, 0.10, 0.92, 0.55)]
 K = 256
