@@ -15,6 +15,8 @@ import com.pokegrade.core.ai.AiInspection
 import com.pokegrade.core.ai.ClaudeCardInspector
 import com.pokegrade.core.ai.ClaudeCardIdentifier
 import com.pokegrade.core.catalog.IndexHit
+import com.pokegrade.core.grading.ManualOutline
+import com.pokegrade.core.grading.CardBounds
 import com.pokegrade.core.catalog.ScryfallClient
 import com.pokegrade.core.ai.AiCardId
 import com.pokegrade.core.ai.AiInspectionException
@@ -88,6 +90,12 @@ data class Analysis(
     val aiId: AiCardId? = null,
     /** The picture-index match used to identify the card, when text reading couldn't. */
     val pictureMatch: IndexHit? = null,
+    /** The whole photo at grading size, for adjusting the outline by hand. */
+    val workingPhoto: Bitmap? = null,
+    /** Rows cut off the top of [workingPhoto] (a slab label) before grading. */
+    val offsetY: Int = 0,
+    /** Set when the outline and borders were placed by hand. */
+    val manual: ManualOutline? = null,
 )
 
 /** The English version of a foreign card, found by name and confirmed by artwork. */
@@ -197,7 +205,7 @@ class CardAnalyzer(
             pickByPhoto(cardBitmap, ranked, text)
         } else ranked
         val result = finish(cardBitmap, grade, text, candidates, candidates.firstOrNull(), lookupError, null, onProgress)
-            .copy(slab = slab, slabCode = code, pictureMatch = picture)
+            .copy(slab = slab, slabCode = code, pictureMatch = picture, workingPhoto = working, offsetY = offsetY)
         val english = pictureEnglish
         if (english != null && picture != null && result.card?.language != "en") {
             val price = PriceEstimator.estimate(english, if (result.grade.reliable) result.grade.overall else null)
@@ -245,7 +253,8 @@ class CardAnalyzer(
         }
         val candidates = if (ranked.size > 1) pickByPhoto(a.cardBitmap, ranked, text) else ranked
         val result = finish(a.cardBitmap, a.grade, text, candidates, candidates.firstOrNull(), lookupError, a.back, onProgress)
-            .copy(slab = a.slab, frontGrade = a.frontGrade, slabCode = a.slabCode, aiId = id)
+            .copy(slab = a.slab, frontGrade = a.frontGrade, slabCode = a.slabCode, aiId = id,
+                workingPhoto = a.workingPhoto, offsetY = a.offsetY, manual = a.manual)
         return withEnglish(result, onProgress, id.englishName.takeIf { it.isNotBlank() })
     }
 
@@ -319,11 +328,36 @@ class CardAnalyzer(
         return grade to card
     }
 
+    /**
+     * Re-grade with an outline set by hand.
+     * @param outline card edges and border widths in [Analysis.workingPhoto] pixels.
+     */
+    suspend fun withManualOutline(a: Analysis, outline: ManualOutline): Analysis {
+        val working = a.workingPhoto ?: return a
+        val off = a.offsetY
+        val area = if (off > 0) crop(working, 0, off, working.width, working.height - off) else working
+        val inArea = outline.copy(bounds = outline.bounds.let { CardBounds(it.left, it.top - off, it.right, it.bottom - off) })
+        val front = withContext(Dispatchers.Default) { grader.grade(area.toRgbImage(), inArea) }
+        val b = front.bounds
+        val cardBitmap = crop(area, b.left, b.top, b.width, b.height)
+        val combined = a.back?.grade?.let { CardGrader.combineWithBack(front, it) } ?: front
+        val result = finish(cardBitmap, combined, a.text, a.candidates, a.card, a.lookupError, a.back) {}
+        val english = a.englishMatch?.let { m ->
+            m.copy(price = PriceEstimator.estimate(m.card, if (combined.reliable) combined.overall else null))
+        }
+        return result.copy(
+            slab = a.slab, slabCode = a.slabCode, frontGrade = if (a.back != null) front else null,
+            englishMatch = english, aiId = a.aiId, pictureMatch = a.pictureMatch,
+            workingPhoto = working, offsetY = off, manual = outline,
+        )
+    }
+
     /** Re-run authenticity and price for a different database match chosen by the user. */
     suspend fun withCard(a: Analysis, card: TcgCard, onProgress: (String) -> Unit = {}): Analysis {
         val candidates = if (a.candidates.any { it.id == card.id }) a.candidates else listOf(card) + a.candidates
         val result = finish(a.cardBitmap, a.grade, a.text, candidates, card, null, a.back, onProgress)
-            .copy(slab = a.slab, frontGrade = a.frontGrade, slabCode = a.slabCode, aiId = a.aiId, pictureMatch = a.pictureMatch)
+            .copy(slab = a.slab, frontGrade = a.frontGrade, slabCode = a.slabCode, aiId = a.aiId, pictureMatch = a.pictureMatch,
+                workingPhoto = a.workingPhoto, offsetY = a.offsetY, manual = a.manual)
         val ai = a.aiId
         val hint = if (ai != null && ai.englishName.isNotBlank() && ai.printedName == card.name) ai.englishName else null
         return withEnglish(result, onProgress, hint)
@@ -357,7 +391,8 @@ class CardAnalyzer(
         return finish(a.cardBitmap, combined, a.text, a.candidates, a.card, a.lookupError, back) {}
             .copy(slab = a.slab, frontGrade = front, slabCode = a.slabCode, englishMatch = a.englishMatch?.let { m ->
                 m.copy(price = PriceEstimator.estimate(m.card, if (combined.reliable) combined.overall else null))
-            }, aiId = a.aiId, pictureMatch = a.pictureMatch)
+            }, aiId = a.aiId, pictureMatch = a.pictureMatch,
+                workingPhoto = a.workingPhoto, offsetY = a.offsetY, manual = a.manual)
     }
 
     private suspend fun finish(

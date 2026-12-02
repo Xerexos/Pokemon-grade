@@ -66,6 +66,10 @@ fun App(vm: MainViewModel) {
                 BackHandler { vm.scanAnother() }
                 ResultScreen(s.analysis, vm)
             }
+            is Screen.AdjustOutline -> {
+                BackHandler { vm.closeAdjust() }
+                com.pokegrade.app.ui.AdjustOutlineScreen(s.analysis, vm)
+            }
             is Screen.Error -> {
                 BackHandler { vm.scanAnother() }
                 Column(

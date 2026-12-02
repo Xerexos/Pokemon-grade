@@ -239,6 +239,35 @@ class CardOutlineTest {
     }
 }
 
+class ManualOutlineTest {
+    private val grader = CardGrader()
+
+    @Test
+    fun handSetOutlineAndBordersAreUsed() {
+        // Card at (80, 80), 630x880, borders 32 px; outline given by hand.
+        val photo = SyntheticCard.draw(borderL = 20, borderR = 44)
+        val manual = com.pokegrade.core.grading.ManualOutline(
+            com.pokegrade.core.grading.CardBounds(80, 80, 710, 960),
+            com.pokegrade.core.grading.BorderWidths(left = 20, top = 32, right = 44, bottom = 32),
+        )
+        val r = grader.grade(photo, manual)
+        println("manual: ${r.overall} ${r.centering.lrLabel()} ${r.centering.tbLabel()} ${r.bounds} ${r.notes}")
+        assertEquals("31/69", r.centering.lrLabel())
+        assertEquals("50/50", r.centering.tbLabel())
+        assertTrue(r.notes.contains("Outline set by hand."))
+        assertTrue(r.reliable, "${r.reliabilityIssues}")
+    }
+
+    @Test
+    fun handSetOutlineFixesACardThatRunsOffTheCrop() {
+        // A photo where the automatic search fails is graded normally once the outline is set.
+        val photo = SyntheticCard.draw(text = true)
+        val r = grader.grade(photo, com.pokegrade.core.grading.ManualOutline(com.pokegrade.core.grading.CardBounds(80, 80, 710, 960)))
+        assertTrue(r.overall >= 8.5, "overall ${r.overall}")
+        assertEquals("50/50", r.centering.lrLabel())
+    }
+}
+
 class GraderScalesTest {
     @Test
     fun convertsToEachCompanysScale() {

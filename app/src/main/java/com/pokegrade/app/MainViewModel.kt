@@ -34,6 +34,8 @@ sealed interface Screen {
     data class Error(val message: String) : Screen
     data object Settings : Screen
     data object Collection : Screen
+    /** Dragging the card outline and border lines by hand. */
+    data class AdjustOutline(val analysis: Analysis) : Screen
 }
 
 sealed interface AiState {
@@ -459,6 +461,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 identifyError = e.message ?: "AI identification failed."
             } finally {
                 identifying = null
+            }
+        }
+    }
+
+    // ------------------------------------------------- manual outline
+
+    fun openAdjust() {
+        val current = last ?: return
+        if (current.workingPhoto == null) return
+        screen = Screen.AdjustOutline(current)
+    }
+
+    fun closeAdjust() {
+        last?.let { screen = Screen.Result(it) }
+    }
+
+    fun applyOutline(outline: com.pokegrade.core.grading.ManualOutline) {
+        val current = last ?: return
+        screen = Screen.Working("Re-grading with your outline…")
+        viewModelScope.launch {
+            try {
+                ai = AiState.Idle
+                show(analyzer.withManualOutline(current, outline))
+            } catch (e: Exception) {
+                screen = Screen.Error(e.message ?: "Couldn't re-grade the card.")
             }
         }
     }

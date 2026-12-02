@@ -36,15 +36,34 @@ class CardGrader(private val config: Config = Config()) {
         val cardAspect: Double = 63.0 / 88.0,
     )
 
-    fun grade(photo: RgbImage): GradeResult {
+    /**
+     * @param manual the card outline (and optionally border widths) set by hand,
+     *        in [photo]'s pixels. Skips the automatic outline search.
+     */
+    fun grade(photo: RgbImage, manual: ManualOutline? = null): GradeResult {
         val img = normalize(photo)
         val notes = mutableListOf<String>()
+        val k = img.width.toDouble() / photo.width
+        fun sc(v: Int) = (v * k).roundToInt()
 
-        val bounds = findCardBounds(img, notes)
+        val bounds = if (manual != null) {
+            lastAspectError = 0.0
+            lastCutOff = false
+            notes += "Outline set by hand."
+            manual.bounds.let { CardBounds(sc(it.left), sc(it.top), sc(it.right), sc(it.bottom)) }
+                .let { CardBounds(it.left.coerceIn(0, img.width - 2), it.top.coerceIn(0, img.height - 2),
+                    it.right.coerceIn(it.left + 2, img.width), it.bottom.coerceIn(it.top + 2, img.height)) }
+        } else findCardBounds(img, notes)
         val cw = bounds.width.toDouble()
 
         estimateBackground(img, bounds)
-        val sides = measureBorders(img, bounds)
+        var sides = measureBorders(img, bounds)
+        manual?.borders?.let { m ->
+            sides = sides.copy(
+                left = sides.left.copy(width = m.left * k), right = sides.right.copy(width = m.right * k),
+                top = sides.top.copy(width = m.top * k), bottom = sides.bottom.copy(width = m.bottom * k),
+            )
+        }
         val centering = Centering(
             leftRatio = sides.left.width / max(1.0, sides.left.width + sides.right.width),
             topRatio = sides.top.width / max(1.0, sides.top.width + sides.bottom.width),
@@ -91,7 +110,7 @@ class CardGrader(private val config: Config = Config()) {
         if (lastCutOff) {
             issues += "The whole card isn't in the photo (or its edge couldn't be found), so the outline is inside the card. " +
                 "Hold the phone further back so there's plain background on all four sides."
-        } else if (centering.worstSkew() > 0.85) {
+        } else if (manual?.borders == null && centering.worstSkew() > 0.85) {
             issues += "The measured centering (${centering.lrLabel()} L/R, ${centering.tbLabel()} T/B) is too far off to be real, " +
                 "so the card's edge was probably missed. Use a dark, plain background with space around the card."
         }

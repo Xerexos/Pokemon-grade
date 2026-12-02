@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Help
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.FlipToBack
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
@@ -110,7 +111,7 @@ fun ResultScreen(a: Analysis, vm: MainViewModel) {
         Header(a, vm)
         SearchDialog(vm)
         a.slab?.let { SlabCard(it, vm) }
-        GradeCard(a.grade, inSlab = a.slab != null, a = a)
+        GradeCard(a.grade, inSlab = a.slab != null, a = a, onAdjust = if (a.workingPhoto != null && a.slab == null) vm::openAdjust else null)
         AuthenticityCard(a, vm)
         PriceCard(a, vm)
         a.englishMatch?.let { EnglishVersion(it, vm) }
@@ -199,7 +200,7 @@ private fun Header(a: Analysis, vm: MainViewModel) {
 }
 
 @Composable
-private fun GradeCard(g: GradeResult, inSlab: Boolean = false, a: Analysis) {
+private fun GradeCard(g: GradeResult, inSlab: Boolean = false, a: Analysis, onAdjust: (() -> Unit)? = null) {
     Section(if (inSlab) "App's own measurement (through the slab)" else "Condition grade") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -231,6 +232,13 @@ private fun GradeCard(g: GradeResult, inSlab: Boolean = false, a: Analysis) {
             Spacer(Modifier.height(8.dp))
             Text("Measurements below are low-confidence:", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (onAdjust != null) {
+            Spacer(Modifier.height(4.dp))
+            TextButton(onClick = onAdjust) {
+                Icon(Icons.Default.Tune, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
+                Text(if (a.manual != null) "Outline set by hand · adjust again" else "Outline or centering off? Adjust it")
+            }
         }
         Spacer(Modifier.height(12.dp))
         SubGrade("Centering", g.subGrades.centering)

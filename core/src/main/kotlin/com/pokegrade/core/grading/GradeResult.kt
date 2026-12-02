@@ -8,6 +8,12 @@ data class CardBounds(val left: Int, val top: Int, val right: Int, val bottom: I
     val height get() = bottom - top
 }
 
+/** Border widths in pixels, from the card's edge to the artwork frame. */
+data class BorderWidths(val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+/** An outline set by hand: the card's edges and, optionally, the border widths. */
+data class ManualOutline(val bounds: CardBounds, val borders: BorderWidths? = null)
+
 @Serializable
 data class Centering(
     /** Share of the horizontal border on the left side, e.g. 0.55 = 55/45. */
