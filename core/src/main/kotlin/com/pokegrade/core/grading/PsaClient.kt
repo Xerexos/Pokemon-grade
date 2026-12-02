@@ -88,6 +88,9 @@ class PsaClient(private val token: String, private val base: String = "https://a
         val m = e.message.orEmpty()
         when {
             "429" in m || "quota" in m.lowercase() -> throw PsaQuotaException("PSA's daily limit of 100 lookups is used up. Try again tomorrow.")
+            "approved customers" in m.lowercase() -> throw PsaQuotaException(
+                "PSA hasn't approved this account for API access yet. Ask PSA to enable it (collectors-apis@collectors.com).",
+            )
             "401" in m || "403" in m -> throw PsaQuotaException("PSA rejected the access token. Check it in Settings.")
             "404" in m || "400" in m -> null
             else -> throw e
