@@ -34,6 +34,17 @@ data class Centering(
     }
 }
 
+/** Where a flaw was found, as a fraction of the card's width/height (0..1). */
+@Serializable
+data class Defect(
+    val x: Double,
+    val y: Double,
+    /** "corner", "edge" or "surface". */
+    val kind: String,
+    /** 0..1, how much of that spot looked worn. */
+    val severity: Double,
+)
+
 @Serializable
 data class SubGrades(
     val centering: Double,
@@ -58,7 +69,22 @@ data class GradeResult(
     /** False when the photo can't be graded with any confidence. */
     val reliable: Boolean = true,
     val reliabilityIssues: List<String> = emptyList(),
+    /** Spots where wear or marks were found, for drawing on the photo. */
+    val defects: List<Defect> = emptyList(),
+    /** Likely grade range: wider when the photo or measurements are less certain. */
+    val gradeLow: Double? = null,
+    val gradeHigh: Double? = null,
+    /** True once wear on the card's back has been folded in. */
+    val includesBack: Boolean = false,
 ) {
+    /** "8–9", or just "9" when the range is a single grade. */
+    fun rangeLabel(): String? {
+        val lo = gradeLow ?: return null
+        val hi = gradeHigh ?: return null
+        fun f(v: Double) = if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()
+        return if (lo == hi) f(lo) else "${f(lo)}–${f(hi)}"
+    }
+
     /** PSA-style label for a numeric grade. */
     fun label(): String = gradeLabel(overall)
 

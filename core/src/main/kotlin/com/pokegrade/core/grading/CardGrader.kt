@@ -70,10 +70,7 @@ class CardGrader(private val config: Config = Config()) {
             surface = round1(wearScore(surface, SURFACE_CURVE)),
         )
 
-        val weighted = sub.centering * 0.25 + sub.corners * 0.30 + sub.edges * 0.25 + sub.surface * 0.20
-        val lowest = minOf(sub.centering, sub.corners, sub.edges, sub.surface)
-        // A card can't grade much higher than its weakest attribute.
-        val overall = (floor(min(weighted, lowest + 1.0) * 2) / 2).coerceIn(1.0, 10.0)
+        val overall = overallFrom(sub)
 
         if (sub.centering < 9) notes += "Centering ${centering.lrLabel()} L/R, ${centering.tbLabel()} T/B."
         cornerWear.forEachIndexed { i, w ->
@@ -98,7 +95,25 @@ class CardGrader(private val config: Config = Config()) {
             issues += "Every corner and edge measured as damaged, which usually means a sleeve, glare or the background confused the measurement."
         }
 
+        // Likely range: +/- half a grade, wider when the photo or setup adds doubt.
+        var spread = 0.5
+        if (quality.problems.isNotEmpty()) spread += 0.5
+        if (backgroundIsLight) spread += 0.5
+        if (issues.isNotEmpty()) spread += 1.0
+        val low = (floor((overall - spread) * 2) / 2).coerceIn(1.0, 10.0)
+        val high = (kotlin.math.ceil((overall + spread) * 2) / 2).coerceIn(1.0, 10.0)
+
+        val defects = buildList {
+            val corners = listOf(0.02 to 0.02, 0.98 to 0.02, 0.02 to 0.98, 0.98 to 0.98)
+            cornerWear.forEachIndexed { i, w -> if (w > 0.03) add(Defect(corners[i].first, corners[i].second, "corner", round3(w))) }
+            addAll(lastEdgeDefects)
+            addAll(lastSurfaceDefects)
+        }
+
         return GradeResult(
+            defects = defects,
+            gradeLow = low,
+            gradeHigh = high,
             reliable = issues.isEmpty(),
             reliabilityIssues = issues,
             overall = overall,
@@ -226,6 +241,8 @@ class CardGrader(private val config: Config = Config()) {
 
     /** Aspect error of the last detected outline (0 = perfect card shape). */
     private var lastAspectError = 0.0
+    private var lastEdgeDefects: List<Defect> = emptyList()
+    private var lastSurfaceDefects: List<Defect> = emptyList()
 
     private fun smooth(a: DoubleArray): DoubleArray = DoubleArray(a.size) { i ->
         var s = 0.0; var n = 0
@@ -439,21 +456,32 @@ class CardGrader(private val config: Config = Config()) {
         val margin = max(2, (cw * 0.008).roundToInt())
         val band = max(3, (cw * 0.016).roundToInt())
 
-        fun strip(side: Side, sample: (along: Double, depth: Int) -> Pair<Int, Int>): Double {
+        val edgeDefects = mutableListOf<Defect>()
+        fun strip(side: Side, place: (t: Double) -> Pair<Double, Double>, sample: (along: Double, depth: Int) -> Pair<Int, Int>): Double {
             var worn = 0; var total = 0
+            val segWorn = IntArray(10); val segTotal = IntArray(10)
             var t = 0.1
             while (t <= 0.9) {
+                val seg = ((t - 0.1) / 0.8 * 10).toInt().coerceIn(0, 9)
                 for (d in 1 until min(margin + band, max(margin + 1, (side.width * 0.8).toInt()))) {
                     val (x, y) = sample(t, d)
                     if (x !in 0 until img.width || y !in 0 until img.height) continue
                     val p = img.argb(x, y)
                     if (d < margin * 2 && looksLikeBackground(p)) continue
                     total++
+                    segTotal[seg]++
                     val ref = side.refAt(t)
                     val thr = threshold(side)
-                    if (if (d < margin) isWhitening(p, ref, thr) else isWear(p, ref, thr)) worn++
+                    if (if (d < margin) isWhitening(p, ref, thr) else isWear(p, ref, thr)) { worn++; segWorn[seg]++ }
                 }
                 t += 0.004
+            }
+            for (i in 0 until 10) {
+                val w = if (segTotal[i] == 0) 0.0 else segWorn[i].toDouble() / segTotal[i]
+                if (w > 0.08) {
+                    val (px, py) = place(0.1 + 0.08 * (i + 0.5))
+                    edgeDefects += Defect(px, py, "edge", round3(w))
+                }
             }
             val whitening = if (total == 0) 0.0 else worn.toDouble() / total
             // Chips/dents make the border width jump around; a straight
@@ -462,10 +490,11 @@ class CardGrader(private val config: Config = Config()) {
             return min(1.0, whitening + max(0.0, irregular - 0.08) * 0.5)
         }
 
-        val top = strip(s.top) { t, d -> (b.left + (b.width * t).toInt()) to (b.top + d) }
-        val right = strip(s.right) { t, d -> (b.right - 1 - d) to (b.top + (b.height * t).toInt()) }
-        val bottom = strip(s.bottom) { t, d -> (b.left + (b.width * t).toInt()) to (b.bottom - 1 - d) }
-        val left = strip(s.left) { t, d -> (b.left + d) to (b.top + (b.height * t).toInt()) }
+        val top = strip(s.top, { t -> t to 0.01 }) { t, d -> (b.left + (b.width * t).toInt()) to (b.top + d) }
+        val right = strip(s.right, { t -> 0.99 to t }) { t, d -> (b.right - 1 - d) to (b.top + (b.height * t).toInt()) }
+        val bottom = strip(s.bottom, { t -> t to 0.99 }) { t, d -> (b.left + (b.width * t).toInt()) to (b.bottom - 1 - d) }
+        val left = strip(s.left, { t -> 0.01 to t }) { t, d -> (b.left + d) to (b.top + (b.height * t).toInt()) }
+        lastEdgeDefects = edgeDefects
         return listOf(top, right, bottom, left)
     }
 
@@ -488,18 +517,22 @@ class CardGrader(private val config: Config = Config()) {
         val inset = max(3, (cw * 0.022).roundToInt())
         var bad = 0; var total = 0
 
-        fun scan(side: Side, sample: (along: Double, depth: Int) -> Pair<Int, Int>) {
+        val surfaceDefects = mutableListOf<Defect>()
+        fun scan(side: Side, place: (t: Double) -> Pair<Double, Double>, sample: (along: Double, depth: Int) -> Pair<Int, Int>) {
             val maxD = (side.width * 0.8).toInt()
             if (maxD <= inset) return
             // Collect colour distance and sharpness for the whole band, then judge
             // against this photo's own noise level so camera grain isn't a "scratch".
             val dists = ArrayList<Double>()
             val laps = ArrayList<Double>()
+            val segs = ArrayList<Int>()
             var t = 0.12
             while (t <= 0.88) {
+                val seg = ((t - 0.12) / 0.76 * 8).toInt().coerceIn(0, 7)
                 for (d in inset until maxD) {
                     val (x, y) = sample(t, d)
                     if (x !in 1 until img.width - 1 || y !in 1 until img.height - 1) continue
+                    segs += seg
                     dists += ColorMath.distance(img.argb(x, y), side.refAt(t))
                     laps += abs(4 * img.luma(x, y) - img.luma(x - 1, y) - img.luma(x + 1, y) -
                         img.luma(x, y - 1) - img.luma(x, y + 1))
@@ -510,15 +543,25 @@ class CardGrader(private val config: Config = Config()) {
             val lapNoise = laps.sorted()[(laps.size * 0.75).toInt()]
             val lapThr = max(40.0, lapNoise * 2.5)
             val distThr = max(config.surfaceThreshold, side.noise * 2.2)
+            val segBad = IntArray(8); val segTotal = IntArray(8)
             for (i in laps.indices) {
                 total++
-                if (dists[i] > distThr || laps[i] > lapThr) bad++
+                segTotal[segs[i]]++
+                if (dists[i] > distThr || laps[i] > lapThr) { bad++; segBad[segs[i]]++ }
+            }
+            for (i in 0 until 8) {
+                val r = if (segTotal[i] == 0) 0.0 else segBad[i].toDouble() / segTotal[i]
+                if (r > 0.12) {
+                    val (px, py) = place(0.12 + 0.095 * (i + 0.5))
+                    surfaceDefects += Defect(px, py, "surface", round3(r))
+                }
             }
         }
-        scan(s.top) { t, d -> (b.left + (b.width * t).toInt()) to (b.top + d) }
-        scan(s.right) { t, d -> (b.right - 1 - d) to (b.top + (b.height * t).toInt()) }
-        scan(s.bottom) { t, d -> (b.left + (b.width * t).toInt()) to (b.bottom - 1 - d) }
-        scan(s.left) { t, d -> (b.left + d) to (b.top + (b.height * t).toInt()) }
+        scan(s.top, { t -> t to 0.03 }) { t, d -> (b.left + (b.width * t).toInt()) to (b.top + d) }
+        scan(s.right, { t -> 0.97 to t }) { t, d -> (b.right - 1 - d) to (b.top + (b.height * t).toInt()) }
+        scan(s.bottom, { t -> t to 0.97 }) { t, d -> (b.left + (b.width * t).toInt()) to (b.bottom - 1 - d) }
+        scan(s.left, { t -> 0.03 to t }) { t, d -> (b.left + d) to (b.top + (b.height * t).toInt()) }
+        lastSurfaceDefects = surfaceDefects
         return if (total == 0) 0.0 else bad.toDouble() / total
     }
 
@@ -585,6 +628,45 @@ class CardGrader(private val config: Config = Config()) {
         )
 
         fun centeringScore(worstSkew: Double) = interpolate(CENTERING_CURVE, worstSkew)
+
+        /** Weighted average, capped near the weakest attribute, in half-grade steps. */
+        fun overallFrom(sub: SubGrades): Double {
+            val weighted = sub.centering * 0.25 + sub.corners * 0.30 + sub.edges * 0.25 + sub.surface * 0.20
+            val lowest = minOf(sub.centering, sub.corners, sub.edges, sub.surface)
+            // A card can't grade much higher than its weakest attribute.
+            return (floor(min(weighted, lowest + 1.0) * 2) / 2).coerceIn(1.0, 10.0)
+        }
+
+        /**
+         * Fold wear on the card's back into the front grade. Graders look at both
+         * sides; the back mostly matters through corners, edges and surface (the
+         * back's centering tolerance is loose, so it isn't used here).
+         */
+        fun combineWithBack(front: GradeResult, back: GradeResult): GradeResult {
+            if (!back.reliable) return front
+            val f = front.subGrades
+            val b = back.subGrades
+            // Back wear counts, but slightly less than the same wear on the front.
+            val sub = SubGrades(
+                centering = f.centering,
+                corners = round1(min(f.corners, b.corners + 0.5)),
+                edges = round1(min(f.edges, b.edges + 0.5)),
+                surface = round1(min(f.surface, b.surface + 0.5)),
+            )
+            val overall = overallFrom(sub)
+            val shift = overall - front.overall
+            val notes = front.notes.toMutableList()
+            notes += "Back: corners ${b.corners}, edges ${b.edges}, surface ${b.surface}."
+            if (shift < 0) notes += "Wear on the back lowers the grade by ${-shift}."
+            return front.copy(
+                overall = overall,
+                subGrades = sub,
+                notes = notes,
+                gradeLow = front.gradeLow?.let { (it + shift).coerceIn(1.0, 10.0) },
+                gradeHigh = front.gradeHigh?.let { (it + shift).coerceIn(1.0, 10.0) },
+                includesBack = true,
+            )
+        }
         private fun wearScore(v: Double, curve: List<Pair<Double, Double>>) = interpolate(curve, v)
 
         private fun interpolate(curve: List<Pair<Double, Double>>, v: Double): Double {

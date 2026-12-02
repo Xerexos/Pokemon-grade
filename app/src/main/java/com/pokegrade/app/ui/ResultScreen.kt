@@ -3,6 +3,8 @@ package com.pokegrade.app.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -102,7 +104,7 @@ fun ResultScreen(a: Analysis, vm: MainViewModel) {
         Header(a, vm)
         SearchDialog(vm)
         a.slab?.let { SlabCard(it) }
-        GradeCard(a.grade, inSlab = a.slab != null)
+        GradeCard(a.grade, inSlab = a.slab != null, a = a)
         AuthenticityCard(a, vm)
         PriceCard(a, vm)
         CollectionCard(vm)
@@ -175,7 +177,7 @@ private fun Header(a: Analysis, vm: MainViewModel) {
 }
 
 @Composable
-private fun GradeCard(g: GradeResult, inSlab: Boolean = false) {
+private fun GradeCard(g: GradeResult, inSlab: Boolean = false, a: Analysis) {
     Section(if (inSlab) "App's own measurement (through the slab)" else "Condition grade") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -189,6 +191,9 @@ private fun GradeCard(g: GradeResult, inSlab: Boolean = false) {
             Column {
                 if (g.reliable) {
                     Text(g.label(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    g.rangeLabel()?.let { Text("Likely $it", style = MaterialTheme.typography.bodyMedium) }
+                    Text(if (g.includesBack) "Front and back" else "Front only · scan the back for a fuller grade",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Centering ${g.centering.lrLabel()} L/R · ${g.centering.tbLabel()} T/B", style = MaterialTheme.typography.bodySmall)
                 } else {
                     Text(if (inSlab) "Not measurable through the slab" else "Couldn't grade this photo",
@@ -215,6 +220,7 @@ private fun GradeCard(g: GradeResult, inSlab: Boolean = false) {
             g.notes.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
         }
         if (g.reliable) CompanyEstimates(g)
+        DefectMap(a, g)
     }
 }
 
@@ -249,6 +255,54 @@ private fun SlabCard(slab: SlabLabel) {
             Text("Read from the label. Check the cert on the grader's website to confirm the slab is genuine.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+/** The card photo(s) with markers where wear or marks were found. */
+@Composable
+private fun DefectMap(a: Analysis, g: GradeResult) {
+    val front = (a.frontGrade ?: g).defects
+    val back = a.back?.grade?.defects.orEmpty()
+    if (front.isEmpty() && back.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }) {
+        Text(if (open) "Hide where" else "Show where (${front.size + back.size} spot${if (front.size + back.size == 1) "" else "s"})")
+    }
+    if (!open) return
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MarkedImage(a.cardBitmap, front, "Front", Modifier.weight(1f))
+        a.back?.let { MarkedImage(it.bitmap, back, "Back", Modifier.weight(1f)) }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp)) {
+        Legend(BAD, "Corner"); Legend(WARN, "Edge"); Legend(Color(0xFF3B82F6), "Surface")
+    }
+}
+
+@Composable
+private fun MarkedImage(bitmap: android.graphics.Bitmap, defects: List<com.pokegrade.core.grading.Defect>, label: String, modifier: Modifier) {
+    Column(modifier) {
+        Box(Modifier.fillMaxWidth().aspectRatio(bitmap.width.toFloat() / bitmap.height)) {
+            Image(bitmap.asImageBitmap(), label, Modifier.fillMaxSize())
+            Canvas(Modifier.fillMaxSize()) {
+                defects.forEach { d ->
+                    val color = when (d.kind) { "corner" -> BAD; "edge" -> WARN; else -> Color(0xFF3B82F6) }
+                    val r = size.minDimension * (0.035f + 0.08f * d.severity.toFloat().coerceAtMost(1f))
+                    val c = androidx.compose.ui.geometry.Offset(d.x.toFloat() * size.width, d.y.toFloat() * size.height)
+                    drawCircle(color.copy(alpha = 0.25f), r, c)
+                    drawCircle(color, r, c, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+                }
+            }
+        }
+        Text("$label · ${defects.size} spot${if (defects.size == 1) "" else "s"}", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun Legend(color: Color, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
+        Spacer(Modifier.width(4.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall)
     }
 }
 

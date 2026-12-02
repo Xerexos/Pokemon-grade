@@ -49,6 +49,8 @@ data class BackScan(
     val features: BackFeatures,
     val checks: List<AuthCheck>,
     val outlineOk: Boolean,
+    /** Wear measured on the back (corners, edges, surface). */
+    val grade: GradeResult? = null,
 )
 
 data class Analysis(
@@ -63,6 +65,8 @@ data class Analysis(
     val back: BackScan? = null,
     /** Set when the card is in a graded slab and we could read the label. */
     val slab: SlabLabel? = null,
+    /** Front-only grade, kept so a rescanned back replaces (not stacks on) the old one. */
+    val frontGrade: GradeResult? = null,
 )
 
 /**
@@ -148,7 +152,8 @@ class CardAnalyzer(private val catalog: CardCatalog = TcgDexClient()) {
     /** Re-run authenticity and price for a different database match chosen by the user. */
     suspend fun withCard(a: Analysis, card: TcgCard, onProgress: (String) -> Unit = {}): Analysis {
         val candidates = if (a.candidates.any { it.id == card.id }) a.candidates else listOf(card) + a.candidates
-        return finish(a.cardBitmap, a.grade, a.text, candidates, card, null, a.back, onProgress).copy(slab = a.slab)
+        return finish(a.cardBitmap, a.grade, a.text, candidates, card, null, a.back, onProgress)
+            .copy(slab = a.slab, frontGrade = a.frontGrade)
     }
 
     suspend fun search(name: String, language: String): List<CardBrief> =
@@ -168,9 +173,14 @@ class CardAnalyzer(private val catalog: CardCatalog = TcgDexClient()) {
             if (!located.outlineOk) {
                 checks.add(0, AuthCheck("Back photo", CheckStatus.WARN, "Couldn't find the card's outline clearly; results may be off. Use a dark background.", 0.5))
             }
-            BackScan(located.card.toBitmap(), features, checks, located.outlineOk)
+            // Grade the back's corners, edges and surface too.
+            val backGrade = runCatching { grader.grade(located.card) }.getOrNull()
+            BackScan(located.card.toBitmap(), features, checks, located.outlineOk, backGrade)
         }
-        return finish(a.cardBitmap, a.grade, a.text, a.candidates, a.card, a.lookupError, back) {}.copy(slab = a.slab)
+        val front = a.frontGrade ?: a.grade
+        val combined = back.grade?.let { CardGrader.combineWithBack(front, it) } ?: front
+        return finish(a.cardBitmap, combined, a.text, a.candidates, a.card, a.lookupError, back) {}
+            .copy(slab = a.slab, frontGrade = front)
     }
 
     private suspend fun finish(

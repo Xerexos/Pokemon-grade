@@ -227,3 +227,36 @@ class GraderScalesTest {
         assertTrue(dsg.grade < 10 && ace.grade % 1.0 == 0.0)
     }
 }
+
+class DefectsAndRangeTest {
+    private val grader = CardGrader()
+
+    @Test
+    fun cleanCardHasNoDefectsAndTightRange() {
+        val r = grader.grade(SyntheticCard.draw())
+        println("clean: ${r.overall} range=${r.rangeLabel()} defects=${r.defects}")
+        assertTrue(r.defects.isEmpty())
+        assertEquals("9.5–10", r.rangeLabel())
+    }
+
+    @Test
+    fun wornCornersAndEdgeAreLocated() {
+        val r = grader.grade(SyntheticCard.draw(whiteCorners = 34, whiteEdge = true))
+        println("worn: ${r.overall} range=${r.rangeLabel()} defects=${r.defects}")
+        assertEquals(4, r.defects.count { it.kind == "corner" })
+        // The whitened stretch is on the top edge, middle half.
+        val edge = r.defects.filter { it.kind == "edge" }
+        assertTrue(edge.isNotEmpty() && edge.all { it.y < 0.05 && it.x in 0.2..0.8 }, "$edge")
+    }
+
+    @Test
+    fun worseBackLowersTheGrade() {
+        val front = grader.grade(SyntheticCard.draw())
+        val back = grader.grade(SyntheticCard.draw(whiteCorners = 34, seed = 5))
+        val both = CardGrader.combineWithBack(front, back)
+        println("front ${front.overall} back ${back.overall} -> ${both.overall} ${both.subGrades} ${both.rangeLabel()}")
+        assertTrue(both.includesBack)
+        assertTrue(both.overall < front.overall)
+        assertEquals(front.subGrades.centering, both.subGrades.centering)
+    }
+}
