@@ -7,6 +7,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.RectF
+import android.graphics.Rect
+import android.graphics.ImageFormat
+import android.graphics.BitmapRegionDecoder
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -186,19 +190,32 @@ private fun CameraPreview(onPhoto: (Bitmap) -> Unit, hint: String) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
-    val capture = remember {
+    // Full-sensor (e.g. 50 MP) capture, remembered across launches.
+    val prefs = remember { context.getSharedPreferences("pokegrade", Context.MODE_PRIVATE) }
+    var highRes by remember { mutableStateOf(prefs.getBoolean("camera_high_res", false)) }
+    /** Size of the last photo actually captured, so users can see what they got. */
+    var lastMp by remember { mutableStateOf<Double?>(null) }
+    val capture = remember(highRes) {
+        val selector = if (highRes) {
+            // Ask for the sensor's full resolution. Phones may still only offer apps
+            // a binned (e.g. 12 MP) mode; the screen shows what was actually captured.
+            ResolutionSelector.Builder()
+                .setAllowedResolutionMode(ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE)
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                .build()
+        } else {
+            // Sharpest 4:3 photo up to ~12 MP: plenty for a card and quick to capture.
+            ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(
+                    ResolutionStrategy(Size(4032, 3024), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+                )
+                .build()
+        }
         ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-            // Sharpest 4:3 photo up to ~12 MP: plenty for a card, and full 50-200 MP
-            // frames would use hundreds of MB of memory.
-            .setResolutionSelector(
-                ResolutionSelector.Builder()
-                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                    .setResolutionStrategy(
-                        ResolutionStrategy(Size(4032, 3024), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
-                    )
-                    .build(),
-            )
+            .setResolutionSelector(selector)
             .build()
     }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
@@ -213,7 +230,7 @@ private fun CameraPreview(onPhoto: (Bitmap) -> Unit, hint: String) {
     /** Name of the phone maker's processing mode in use, if any. */
     var enhanced by remember { mutableStateOf<String?>(null) }
 
-    DisposableEffect(lifecycleOwner, selectedId) {
+    DisposableEffect(lifecycleOwner, selectedId, highRes) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             val provider = future.get()
@@ -227,7 +244,7 @@ private fun CameraPreview(onPhoto: (Bitmap) -> Unit, hint: String) {
             val extFuture = ExtensionsManager.getInstanceAsync(context, provider)
             extFuture.addListener({
                 val ext = runCatching { extFuture.get() }.getOrNull()
-                val mode = listOf(ExtensionMode.AUTO, ExtensionMode.HDR).firstOrNull { m ->
+                val mode = if (highRes) null else listOf(ExtensionMode.AUTO, ExtensionMode.HDR).firstOrNull { m ->
                     runCatching { ext?.isExtensionAvailable(base, m) == true }.getOrDefault(false)
                 }
                 val selector = if (ext != null && mode != null) ext.getExtensionEnabledCameraSelector(base, mode) else base
@@ -304,6 +321,15 @@ private fun CameraPreview(onPhoto: (Bitmap) -> Unit, hint: String) {
             } else {
                 cameras.firstOrNull()?.let { Text(it.label, color = Color.White, style = MaterialTheme.typography.labelMedium) }
             }
+            // Full-resolution option for high-megapixel sensors.
+            val sensorMp = cameras.firstOrNull { it.id == selectedId }?.megapixels ?: 0.0
+            if (sensorMp >= 20) {
+                FilterChip(
+                    selected = highRes,
+                    onClick = { highRes = !highRes; prefs.edit().putBoolean("camera_high_res", highRes).apply(); lastMp = null },
+                    label = { Text(if (highRes) "${"%.0f".format(sensorMp)} MP" else "12 MP") },
+                )
+            }
             if (camera?.cameraInfo?.hasFlashUnit() == true) {
                 IconButton(onClick = { torch = !torch; camera?.cameraControl?.enableTorch(torch) }) {
                     Icon(if (torch) Icons.Default.FlashOn else Icons.Default.FlashOff, "Light", tint = Color.White)
@@ -332,7 +358,8 @@ private fun CameraPreview(onPhoto: (Bitmap) -> Unit, hint: String) {
             }
             Text(hint, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
             Text(
-                "Tap to focus · " + (enhanced?.let { "Enhanced mode: $it" } ?: "Sharpest photos: \"Phone camera\" at the top"),
+                "Tap to focus · " + (enhanced?.let { "Enhanced mode: $it" } ?: "Sharpest photos: \"Phone camera\" at the top") +
+                    (lastMp?.let { " · Last photo: ${"%.1f".format(it)} MP" } ?: ""),
                 color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp),
             )
@@ -349,10 +376,14 @@ private fun CameraPreview(onPhoto: (Bitmap) -> Unit, hint: String) {
                         focusAt(viewSize.width / 2f, viewSize.height / 2f) {
                             capture.takePicture(ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageCapturedCallback() {
                                 override fun onCaptureSuccess(image: ImageProxy) {
-                                    val full = image.toUprightBitmap()
+                                    lastMp = image.width.toDouble() * image.height / 1_000_000
+                                    // Decode only the framed area at full resolution: a whole
+                                    // 50 MP frame would need ~200 MB of memory.
+                                    val photo = runCatching { decodeGuideRegion(image, viewSize, densityValue) }.getOrNull()
+                                        ?: cropToGuide(image.toUprightBitmap(), viewSize, densityValue)
                                     image.close()
                                     busy = false
-                                    onPhoto(cropToGuide(full, viewSize, densityValue))
+                                    onPhoto(photo)
                                 }
 
                                 override fun onError(exception: ImageCaptureException) {
@@ -397,6 +428,60 @@ private fun ImageProxy.toUprightBitmap(): Bitmap {
  * Map the on-screen guide back to image pixels and crop it with a margin so
  * the card's outline is surrounded by some background.
  */
+/**
+ * Decode just the card frame (plus margin) from a JPEG capture, at full
+ * resolution, then rotate it upright. Returns null for non-JPEG frames.
+ */
+private fun decodeGuideRegion(image: ImageProxy, view: IntSize, density: Float): Bitmap? {
+    if (image.format != ImageFormat.JPEG || view.width == 0) return null
+    val buf = image.planes[0].buffer.duplicate().apply { rewind() }
+    val bytes = ByteArray(buf.remaining()).also { buf.get(it) }
+    val rot = image.imageInfo.rotationDegrees
+    val rawW = image.width; val rawH = image.height
+    val upW = if (rot % 180 == 0) rawW else rawH
+    val upH = if (rot % 180 == 0) rawH else rawW
+    val (l, t, r, b) = guideCropRect(upW, upH, view, density)
+    // Map the upright rectangle back to the sensor-oriented JPEG.
+    val m = Matrix().apply { postRotate(rot.toFloat()) }
+    val bounds = RectF(0f, 0f, rawW.toFloat(), rawH.toFloat()).also { m.mapRect(it) }
+    m.postTranslate(-bounds.left, -bounds.top)
+    val inv = Matrix().also { m.invert(it) }
+    val raw = RectF(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat()).also { inv.mapRect(it) }
+    val rect = Rect(
+        raw.left.toInt().coerceIn(0, rawW - 1), raw.top.toInt().coerceIn(0, rawH - 1),
+        raw.right.toInt().coerceIn(1, rawW), raw.bottom.toInt().coerceIn(1, rawH),
+    )
+    @Suppress("DEPRECATION")
+    val decoder = if (Build.VERSION.SDK_INT >= 31) BitmapRegionDecoder.newInstance(bytes, 0, bytes.size)
+    else BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
+    val opts = BitmapFactory.Options().apply {
+        // Keep the framed area under ~4000 px on its long side.
+        var s = 1
+        while (maxOf(rect.width(), rect.height()) / (s * 2) >= MAX_LOAD) s *= 2
+        inSampleSize = s
+    }
+    val region = decoder.decodeRegion(rect, opts) ?: return null
+    decoder.recycle()
+    if (rot == 0) return region
+    return Bitmap.createBitmap(region, 0, 0, region.width, region.height, Matrix().apply { postRotate(rot.toFloat()) }, true)
+}
+
+/** The card frame plus margin, in upright image pixels: (left, top, right, bottom). */
+private fun guideCropRect(imgW: Int, imgH: Int, view: IntSize, density: Float): List<Int> {
+    val scale = max(view.width.toFloat() / imgW, view.height.toFloat() / imgH)
+    val g = guideRect(view.width.toFloat(), view.height.toFloat(), density)
+    val margin = 0.14f
+    val vw = g.width * (1 + 2 * margin)
+    val vh = g.height * (1 + 2 * margin)
+    fun toImgX(x: Float) = (x - view.width / 2f) / scale + imgW / 2f
+    fun toImgY(y: Float) = (y - view.height / 2f) / scale + imgH / 2f
+    val l = toImgX(g.centerX - vw / 2).roundToInt().coerceIn(0, imgW - 1)
+    val t = toImgY(g.centerY - vh / 2).roundToInt().coerceIn(0, imgH - 1)
+    val r = toImgX(g.centerX + vw / 2).roundToInt().coerceIn(l + 1, imgW)
+    val b = toImgY(g.centerY + vh / 2).roundToInt().coerceIn(t + 1, imgH)
+    return listOf(l, t, r, b)
+}
+
 private fun cropToGuide(img: Bitmap, view: IntSize, density: Float): Bitmap {
     if (view.width == 0 || view.height == 0) return img
     val scale = max(view.width.toFloat() / img.width, view.height.toFloat() / img.height)

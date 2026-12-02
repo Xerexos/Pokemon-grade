@@ -144,7 +144,7 @@ class CardAnalyzer(private val catalog: CardCatalog = TcgDexClient()) {
                 (grade.bounds.left * k).toInt(), ((grade.bounds.top + offsetY) * k).toInt(),
                 (grade.bounds.width * k).toInt(), (grade.bounds.height * k).toInt(),
             ),
-            2000,
+            2600,
         )
         return grade to card
     }
