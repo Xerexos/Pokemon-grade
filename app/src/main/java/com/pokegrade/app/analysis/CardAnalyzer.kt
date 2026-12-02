@@ -31,6 +31,11 @@ import com.pokegrade.core.grading.CardGrader
 import com.pokegrade.core.grading.GradeResult
 import com.pokegrade.core.grading.SlabLabel
 import com.pokegrade.core.grading.SlabLabelParser
+import com.pokegrade.core.grading.SlabCode
+import com.pokegrade.core.grading.SlabCodeParser
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.common.Barcode
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import com.pokegrade.core.image.RgbImage
@@ -67,6 +72,8 @@ data class Analysis(
     val slab: SlabLabel? = null,
     /** Front-only grade, kept so a rescanned back replaces (not stacks on) the old one. */
     val frontGrade: GradeResult? = null,
+    /** Cert read from the slab's barcode/QR code. */
+    val slabCode: SlabCode? = null,
 )
 
 /**
@@ -82,6 +89,11 @@ class CardAnalyzer(private val catalog: CardCatalog = TcgDexClient()) {
     private val chinese = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     private val korean = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
     private val referenceCache = HashMap<String, RgbImage?>()
+    private val barcodes = BarcodeScanning.getClient(
+        BarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_CODE_128, Barcode.FORMAT_CODE_39, Barcode.FORMAT_QR_CODE, Barcode.FORMAT_DATA_MATRIX)
+            .build(),
+    )
 
     suspend fun analyze(photo: Bitmap, onProgress: (String) -> Unit): Analysis {
         // Downscale to the grader's working size so its bounds map 1:1 onto this bitmap.
@@ -92,6 +104,11 @@ class CardAnalyzer(private val catalog: CardCatalog = TcgDexClient()) {
         onProgress("Looking for a slab label…")
         val hi = downscale(photo, 2400)
         var slab = recognize(latin, InputImage.fromBitmap(hi, 0), hi)?.let(SlabLabelParser::parse)
+        // The label's barcode/QR code is a more reliable source of the cert number.
+        val code = readSlabCode(hi)
+        if (slab != null && code != null) {
+            slab = slab.copy(certNumber = code.cert, company = slab.company ?: code.company)
+        }
 
         onProgress("Measuring centering, corners, edges and surface…")
         var offsetY = slabOffset(slab, working.height)
@@ -125,7 +142,18 @@ class CardAnalyzer(private val catalog: CardCatalog = TcgDexClient()) {
             onProgress("Comparing with official cards…")
             pickByPhoto(cardBitmap, ranked, text)
         } else ranked
-        return finish(cardBitmap, grade, text, candidates, candidates.firstOrNull(), lookupError, null, onProgress).copy(slab = slab)
+        return finish(cardBitmap, grade, text, candidates, candidates.firstOrNull(), lookupError, null, onProgress)
+            .copy(slab = slab, slabCode = code)
+    }
+
+    /** Read a slab barcode/QR code anywhere in the photo. */
+    private suspend fun readSlabCode(bmp: Bitmap): SlabCode? = try {
+        val codes = barcodes.process(InputImage.fromBitmap(bmp, 0)).await()
+        codes.mapNotNull { it.rawValue?.let(SlabCodeParser::parse) }
+            .sortedByDescending { it.company != null }
+            .firstOrNull()
+    } catch (e: Exception) {
+        null
     }
 
     private fun slabOffset(slab: SlabLabel?, height: Int): Int =
@@ -153,7 +181,7 @@ class CardAnalyzer(private val catalog: CardCatalog = TcgDexClient()) {
     suspend fun withCard(a: Analysis, card: TcgCard, onProgress: (String) -> Unit = {}): Analysis {
         val candidates = if (a.candidates.any { it.id == card.id }) a.candidates else listOf(card) + a.candidates
         return finish(a.cardBitmap, a.grade, a.text, candidates, card, null, a.back, onProgress)
-            .copy(slab = a.slab, frontGrade = a.frontGrade)
+            .copy(slab = a.slab, frontGrade = a.frontGrade, slabCode = a.slabCode)
     }
 
     suspend fun search(name: String, language: String): List<CardBrief> =
@@ -180,7 +208,7 @@ class CardAnalyzer(private val catalog: CardCatalog = TcgDexClient()) {
         val front = a.frontGrade ?: a.grade
         val combined = back.grade?.let { CardGrader.combineWithBack(front, it) } ?: front
         return finish(a.cardBitmap, combined, a.text, a.candidates, a.card, a.lookupError, back) {}
-            .copy(slab = a.slab, frontGrade = front)
+            .copy(slab = a.slab, frontGrade = front, slabCode = a.slabCode)
     }
 
     private suspend fun finish(

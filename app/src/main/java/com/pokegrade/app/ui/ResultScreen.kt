@@ -71,6 +71,7 @@ import coil.compose.AsyncImage
 import com.pokegrade.app.AiState
 import com.pokegrade.app.MainViewModel
 import com.pokegrade.app.SearchState
+import com.pokegrade.app.PsaState
 import com.pokegrade.core.catalog.CARD_LANGUAGES
 import com.pokegrade.core.grading.Grader
 import com.pokegrade.core.grading.GraderScales
@@ -106,7 +107,7 @@ fun ResultScreen(a: Analysis, vm: MainViewModel) {
         }
         Header(a, vm)
         SearchDialog(vm)
-        a.slab?.let { SlabCard(it) }
+        a.slab?.let { SlabCard(it, vm) }
         GradeCard(a.grade, inSlab = a.slab != null, a = a)
         AuthenticityCard(a, vm)
         PriceCard(a, vm)
@@ -230,7 +231,7 @@ private fun GradeCard(g: GradeResult, inSlab: Boolean = false, a: Analysis) {
 
 /** The grade printed on the slab label. */
 @Composable
-private fun SlabCard(slab: SlabLabel) {
+private fun SlabCard(slab: SlabLabel, vm: MainViewModel) {
     Section("Graded slab") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -249,6 +250,7 @@ private fun SlabCard(slab: SlabLabel) {
                 }
             }
         }
+        PsaPanel(vm)
         val ctx = LocalContext.current
         val url = slab.certNumber?.let { cert -> slab.grader?.certUrl(cert) }
         if (url != null) {
@@ -307,6 +309,47 @@ private fun Legend(color: Color, text: String) {
         Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
         Spacer(Modifier.width(4.dp))
         Text(text, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** PSA's record for a slab: verification and population. */
+@Composable
+private fun PsaPanel(vm: MainViewModel) {
+    when (val s = vm.psa) {
+        PsaState.Idle -> {}
+        PsaState.NoToken -> Text(
+            "Add a PSA access token in Settings to verify this cert and see how many copies PSA has graded.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PsaState.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("Checking with PSA…")
+        }
+        is PsaState.Failed -> {
+            Text(s.message, color = WARN, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { vm.checkPsa(force = true) }) { Text("Retry PSA check") }
+        }
+        is PsaState.Done -> {
+            val c = s.cert
+            if (!c.found) {
+                Text("PSA has no record of cert ${c.cert}.", color = BAD, fontWeight = FontWeight.SemiBold)
+            } else {
+                Text("✓ PSA record: ${c.cardGrade ?: "graded"}", color = GOOD, fontWeight = FontWeight.SemiBold)
+                Text(c.description, style = MaterialTheme.typography.bodySmall)
+                if (c.population != null) {
+                    Text(
+                        "Population: ${"%,d".format(c.population)} at this grade · ${"%,d".format(c.populationHigher ?: 0)} higher" +
+                            (c.popTotal?.let { " · ${"%,d".format(it)} graded in total" } ?: ""),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (c.popByGrade.isNotEmpty()) {
+                    Text(
+                        c.popByGrade.entries.filter { it.value > 0 }.take(8).joinToString(" · ") { "${it.key}: ${"%,d".format(it.value)}" },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 

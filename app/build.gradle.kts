@@ -86,6 +86,8 @@ dependencies {
 
     // On-device text recognition (reads card name, HP and number).
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Slab label barcodes / QR codes (cert numbers).
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     // Japanese, Chinese and Korean text, built into the app so they work offline
     // right after install (the Play-services versions download later and can fail silently).
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")

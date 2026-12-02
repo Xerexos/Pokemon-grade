@@ -29,6 +29,7 @@ import com.pokegrade.app.MainViewModel
 @Composable
 fun SettingsScreen(vm: MainViewModel) {
     var anthropic by remember { mutableStateOf(vm.settings.anthropicApiKey) }
+    var psaToken by remember { mutableStateOf(vm.settings.psaToken) }
     var auto by remember { mutableStateOf(vm.settings.autoAi) }
 
     Column(
@@ -55,6 +56,20 @@ fun SettingsScreen(vm: MainViewModel) {
             Text("Run AI inspection automatically after each scan", Modifier.weight(1f))
             Switch(checked = auto, onCheckedChange = { auto = it })
         }
+
+        Text("PSA cert lookups (optional)", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Paste a PSA public API access token (psacard.com/publicapi) to verify PSA slabs and see population counts. " +
+                "The free tier allows 100 lookups a day; results are cached on the phone.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedTextField(
+            psaToken, { psaToken = it },
+            label = { Text("PSA access token") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         Text("Reference back", style = MaterialTheme.typography.titleMedium)
         val hasRef = remember(vm.referenceVersion) { vm.settings.referenceBack != null }
@@ -89,7 +104,7 @@ fun SettingsScreen(vm: MainViewModel) {
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = vm::back) { Text("Cancel") }
-            Button(onClick = { vm.saveSettings(anthropic, auto) }) { Text("Save") }
+            Button(onClick = { vm.saveSettings(anthropic, auto, psaToken) }) { Text("Save") }
         }
     }
 }

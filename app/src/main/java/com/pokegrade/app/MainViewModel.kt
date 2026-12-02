@@ -49,6 +49,14 @@ sealed interface UploadState {
     data class Failed(val message: String) : UploadState
 }
 
+sealed interface PsaState {
+    data object Idle : PsaState
+    data object NoToken : PsaState
+    data object Loading : PsaState
+    data class Done(val cert: com.pokegrade.core.grading.PsaCert) : PsaState
+    data class Failed(val message: String) : PsaState
+}
+
 sealed interface SearchState {
     data object Closed : SearchState
     data class Open(
@@ -390,10 +398,64 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.Settings
     }
 
-    fun saveSettings(anthropicKey: String, autoAi: Boolean) {
+    fun saveSettings(anthropicKey: String, autoAi: Boolean, psaToken: String = settings.psaToken) {
         settings.anthropicApiKey = anthropicKey
         settings.autoAi = autoAi
+        settings.psaToken = psaToken
         back()
+    }
+
+    // ------------------------------------------------------------- PSA
+
+    var psa by mutableStateOf<PsaState>(PsaState.Idle)
+        private set
+
+    /**
+     * Cert to check with PSA, only for slabs known to be PSA: asking PSA about another
+     * grader's cert would come back "no record" and wrongly look like a fake slab.
+     */
+    private fun psaCert(a: Analysis): String? {
+        val company = a.slabCode?.company ?: a.slab?.company
+        val cert = a.slabCode?.cert ?: a.slab?.certNumber
+        return cert?.takeIf { company == "PSA" }
+    }
+
+    fun checkPsa(force: Boolean = false) {
+        val a = last ?: return
+        val cert = psaCert(a) ?: run { psa = PsaState.Idle; return }
+        if (!force) settings.cachedPsa(cert)?.let { applyPsa(a, it); return }
+        if (settings.psaToken.isBlank()) { psa = PsaState.NoToken; return }
+        psa = PsaState.Loading
+        viewModelScope.launch {
+            psa = try {
+                val c = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.pokegrade.core.grading.PsaClient(settings.psaToken).cert(cert)
+                }
+                settings.cachePsa(c)
+                applyPsa(a, c)
+                PsaState.Done(c)
+            } catch (e: Exception) {
+                PsaState.Failed(e.message ?: "PSA lookup failed.")
+            }
+        }
+    }
+
+    /** Fold the PSA result into the real-or-fake verdict. */
+    private fun applyPsa(a: Analysis, c: com.pokegrade.core.grading.PsaCert) {
+        psa = PsaState.Done(c)
+        val labelGrade = a.slab?.grade
+        val check = when {
+            !c.found -> com.pokegrade.core.auth.AuthCheck("Slab cert (PSA)", com.pokegrade.core.auth.CheckStatus.FAIL,
+                "PSA has no record of cert ${c.cert}. Re-check the number; a missing cert can mean a fake slab.", 3.0)
+            labelGrade != null && c.grade != null && labelGrade != c.grade -> com.pokegrade.core.auth.AuthCheck("Slab cert (PSA)",
+                com.pokegrade.core.auth.CheckStatus.FAIL, "Label shows ${labelGrade} but PSA's record says ${c.cardGrade}. Possible altered or fake slab.", 3.0)
+            else -> com.pokegrade.core.auth.AuthCheck("Slab cert (PSA)", com.pokegrade.core.auth.CheckStatus.PASS,
+                "PSA confirms cert ${c.cert}: ${c.description}, ${c.cardGrade ?: "graded"}.", 3.0)
+        }
+        val checks = a.authenticity.checks.filter { it.name != check.name } + check
+        val updated = a.copy(authenticity = com.pokegrade.core.auth.AuthenticityChecker.summarize(checks))
+        last = updated
+        screen = Screen.Result(updated)
     }
 
     fun back() {
@@ -413,8 +475,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun show(a: Analysis) {
+        val fresh = last?.cardBitmap !== a.cardBitmap
         last = a
         screen = Screen.Result(a)
         record(a)
+        if (fresh) { psa = PsaState.Idle; checkPsa() }
     }
 }

@@ -32,6 +32,20 @@ class Settings(context: Context) {
 
     val hasAi get() = anthropicApiKey.isNotBlank()
 
+    /** PSA public API access token (free from psacard.com/publicapi). */
+    var psaToken: String
+        get() = prefs.getString(KEY_PSA, "").orEmpty()
+        set(v) = prefs.edit().putString(KEY_PSA, v.trim()).apply()
+
+    /** Certs already looked up, so re-scans don't use PSA's 100-a-day limit. */
+    fun cachedPsa(cert: String): com.pokegrade.core.grading.PsaCert? =
+        prefs.getString("psa_$cert", null)?.let {
+            runCatching { json.decodeFromString(com.pokegrade.core.grading.PsaCert.serializer(), it) }.getOrNull()
+        }
+
+    fun cachePsa(c: com.pokegrade.core.grading.PsaCert) =
+        prefs.edit().putString("psa_${c.cert}", json.encodeToString(com.pokegrade.core.grading.PsaCert.serializer(), c)).apply()
+
     /** Version of the privacy policy the user accepted (0 = none). */
     var acceptedPolicyVersion: Int
         get() = prefs.getInt(KEY_POLICY, 0)
@@ -68,6 +82,7 @@ class Settings(context: Context) {
         const val KEY_POLICY = "policy_version"
         const val KEY_SHARE = "share_scans"
         const val KEY_FEES = "grading_fees"
+        const val KEY_PSA = "psa_token"
         const val KEY_SHIP = "shipping_per_card"
         const val KEY_SELL = "selling_fee_percent"
     }
