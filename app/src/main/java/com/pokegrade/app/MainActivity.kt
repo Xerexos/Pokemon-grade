@@ -90,6 +90,10 @@ fun App(vm: MainViewModel) {
                 BackHandler { vm.back() }
                 CollectionScreen(vm)
             }
+            Screen.TestSet -> {
+                BackHandler { vm.closeTestSet() }
+                com.pokegrade.app.ui.TestSetScreen(vm)
+            }
         }
     }
 }

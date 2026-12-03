@@ -10,9 +10,12 @@ data class GradedSample(
     val name: String,
     /** Grade on the slab (from the grading company). */
     val truth: Double,
+    /** The full result, when the photo was graded just now. */
     val result: GradeResult?,
+    /** What the app said; taken from [result] unless given (e.g. a grade stored earlier). */
+    val prediction: GradePrediction? = result?.toPrediction(),
 ) {
-    val gradable get() = result?.reliable == true
+    val gradable get() = prediction?.reliable == true
 }
 
 /**
@@ -86,20 +89,20 @@ data class GradeAccuracy(
             if (ok.isEmpty()) {
                 return GradeAccuracy(samples.size, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, emptyList(), confusion)
             }
-            val app = ok.map { it.result!!.overall }
+            val app = ok.map { it.prediction!!.overall }
             val truth = ok.map { it.truth }
             val err = app.zip(truth) { a, t -> a - t }
             fun share(p: (Int) -> Boolean) = ok.indices.count(p).toDouble() / ok.size
             ok.forEach { s ->
                 val r = floor(s.truth).toInt().coerceIn(1, 10)
-                val a = s.result!!.overall.roundToInt().coerceIn(1, 10)
+                val a = s.prediction!!.overall.roundToInt().coerceIn(1, 10)
                 confusion[r - 1][a - 1]++
             }
             val byGrade = ok.groupBy { it.truth }.toSortedMap(compareByDescending { it }).map { (g, rs) ->
-                val sub = rs.map { it.result!!.subGrades }
+                val sub = rs.map { it.prediction!!.subGrades }
                 ByGrade(
-                    g, rs.size, rs.map { it.result!!.overall }.average(),
-                    rs.count { abs(it.result!!.overall - g) <= 1.0 }.toDouble() / rs.size,
+                    g, rs.size, rs.map { it.prediction!!.overall }.average(),
+                    rs.count { abs(it.prediction!!.overall - g) <= 1.0 }.toDouble() / rs.size,
                     sub.map { it.centering }.average(), sub.map { it.corners }.average(),
                     sub.map { it.edges }.average(), sub.map { it.surface }.average(),
                 )
@@ -115,8 +118,8 @@ data class GradeAccuracy(
                 withinOne = share { i -> abs(err[i]) <= 1.0 },
                 withinTwo = share { i -> abs(err[i]) <= 2.0 },
                 rangeHit = share { i ->
-                    val r = ok[i].result!!
-                    truth[i] in (r.gradeLow ?: r.overall)..(r.gradeHigh ?: r.overall)
+                    val p = ok[i].prediction!!
+                    truth[i] in p.low..p.high
                 },
                 correlation = pearson(app, truth),
                 byGrade = byGrade,

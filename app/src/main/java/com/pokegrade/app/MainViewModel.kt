@@ -36,6 +36,8 @@ sealed interface Screen {
     data object Collection : Screen
     /** Dragging the card outline and border lines by hand. */
     data class AdjustOutline(val analysis: Analysis) : Screen
+    /** Raw cards photographed before grading, with their real grades. */
+    data object TestSet : Screen
 }
 
 sealed interface AiState {
@@ -267,7 +269,131 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             priceUpdatedAt = price?.let { System.currentTimeMillis() },
             verdict = a.authenticity.verdict.label,
         )
-        viewModelScope.launch { scans = store.upsert(rec, if (existing == null) a.cardBitmap else null) }
+        viewModelScope.launch {
+            scans = store.upsert(rec, if (existing == null) a.cardBitmap else null)
+            // A card in the test set follows re-checks (new outline, back scanned) until its real grade is in.
+            val saved = scans.firstOrNull { it.id == id }
+            if (saved != null && saved.tracked && saved.real == null) a.workingPhoto?.let { photo ->
+                scans = store.track(id, photo, a.back?.bitmap, a.grade.toPrediction(), a.manual)
+            }
+        }
+    }
+
+    // ------------------------------------------------- raw-card test set
+
+    val testSet get() = scans.filter { it.tracked }.sortedByDescending { it.trackedAt ?: it.createdAt }
+    val currentRecord get() = scans.firstOrNull { it.id == currentRecordId }
+    /** Progress text while re-grading or exporting the test set. */
+    var testSetBusy by mutableStateOf<String?>(null)
+        private set
+    var testSetMessage by mutableStateOf<String?>(null)
+        private set
+
+    private var beforeTestSet: Screen = Screen.Camera
+
+    fun openTestSet() {
+        testSetMessage = null
+        if (screen != Screen.TestSet) beforeTestSet = screen
+        screen = Screen.TestSet
+    }
+
+    fun closeTestSet() { screen = beforeTestSet }
+
+    /** The card on screen can join the test set if it's a raw card (not a slab) with its photo. */
+    val canTrackCurrent: Boolean get() = last?.let { it.slab == null && it.slabCode == null && it.workingPhoto != null && it.offsetY == 0 } == true
+
+    /** Add the card on screen to the test set before it's sent off for grading. */
+    fun trackCurrent() {
+        val a = last ?: return
+        val id = currentRecordId ?: return
+        val photo = a.workingPhoto ?: return
+        if (!canTrackCurrent) return
+        viewModelScope.launch { scans = store.track(id, photo, a.back?.bitmap, a.grade.toPrediction(), a.manual) }
+    }
+
+    fun untrack(id: String) {
+        viewModelScope.launch { scans = store.untrack(id) }
+    }
+
+    fun setRealGrade(id: String, company: String, grade: Double, cert: String?) {
+        viewModelScope.launch {
+            scans = store.update(id) {
+                it.copy(real = com.pokegrade.core.grading.RealGrade(company, grade, cert?.trim()?.ifBlank { null }, System.currentTimeMillis()))
+            }
+        }
+    }
+
+    fun clearRealGrade(id: String) {
+        viewModelScope.launch { scans = store.update(id) { it.copy(real = null) } }
+    }
+
+    fun testSetPhoto(r: ScanRecord) = store.photoFile(r.photo)
+
+    /** Grade every kept photo again with this version of the app, to see if accuracy improved. */
+    fun regradeTestSet() {
+        if (testSetBusy != null) return
+        val items = testSet.filter { it.photo != null }
+        viewModelScope.launch {
+            var done = 0
+            items.forEachIndexed { i, r ->
+                testSetBusy = "Re-grading ${i + 1} of ${items.size}…"
+                val prediction = runCatching {
+                    val front = decode(store.photoFile(r.photo)) ?: return@runCatching null
+                    val back = decode(store.photoFile(r.backPhoto))
+                    analyzer.regrade(front, back, r.outline).toPrediction()
+                }.getOrNull()
+                if (prediction != null) {
+                    scans = store.update(r.id) { it.copy(prediction = prediction, grade = prediction.overall, gradeReliable = prediction.reliable) }
+                    done++
+                }
+            }
+            testSetBusy = null
+            testSetMessage = "Re-graded $done of ${items.size} cards with this version of the app."
+        }
+    }
+
+    private suspend fun decode(f: java.io.File?): Bitmap? = f?.let {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { android.graphics.BitmapFactory.decodeFile(it.path) }
+    }
+
+    /**
+     * Zip the photos and real grades (labels.csv) for sharing. The folder works
+     * with the developer tool: `tools grades <folder> --raw`.
+     */
+    fun exportTestSet(onReady: (android.net.Uri) -> Unit) {
+        if (testSetBusy != null) return
+        val app = getApplication<Application>()
+        val items = testSet
+        testSetBusy = "Preparing the export…"
+        viewModelScope.launch {
+            try {
+                val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val dir = java.io.File(app.cacheDir, "exports").apply { mkdirs() }
+                    val zip = java.io.File(dir, "pokegrade-test-set.zip")
+                    java.util.zip.ZipOutputStream(zip.outputStream()).use { out ->
+                        fun add(name: String, f: java.io.File) {
+                            out.putNextEntry(java.util.zip.ZipEntry(name)); f.inputStream().use { it.copyTo(out) }; out.closeEntry()
+                        }
+                        val entries = items.map { r ->
+                            val front = store.photoFile(r.photo)?.also { add("photos/${it.name}", it) }
+                            store.photoFile(r.backPhoto)?.let { add("backs/${it.name}", it) }
+                            com.pokegrade.core.grading.RawTestSet.Entry(
+                                front?.let { "photos/${it.name}" }, r.name, r.setName, r.number, r.prediction, r.real,
+                            )
+                        }
+                        out.putNextEntry(java.util.zip.ZipEntry("labels.csv"))
+                        out.write(com.pokegrade.core.grading.RawTestSet.labelsCsv(entries).toByteArray())
+                        out.closeEntry()
+                    }
+                    androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", zip)
+                }
+                testSetBusy = null
+                onReady(uri)
+            } catch (e: Exception) {
+                testSetBusy = null
+                testSetMessage = "Couldn't export: ${e.message}"
+            }
+        }
     }
 
     // ---------------------------------------------------------- consent

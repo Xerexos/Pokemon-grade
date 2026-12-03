@@ -117,6 +117,7 @@ fun ResultScreen(a: Analysis, vm: MainViewModel) {
         a.englishMatch?.let { EnglishVersion(it, vm) }
         WorthGradingCard(a, vm)
         CollectionCard(vm)
+        if (vm.canTrackCurrent) TestSetCard(vm)
         AiCard(vm)
         if (vm.dataset.available && vm.shareScans) LabelCard(vm, a.slab)
         OcrDebug(a)
@@ -730,6 +731,30 @@ private fun CollectionCard(vm: MainViewModel) {
     }
 }
 
+/** Keep this raw card's photo before it goes off for grading, to compare with its real grade later. */
+@Composable
+private fun TestSetCard(vm: MainViewModel) {
+    val rec = vm.currentRecord
+    Section("Sending it to be graded?") {
+        if (rec?.tracked == true) {
+            Text(
+                if (rec.real != null) "In your test set. Real grade: ${rec.real.company} ${GraderScales.fmt(rec.real.grade)}."
+                else "In your test set. When it comes back, enter its real grade to see how close the app was.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = vm::openTestSet) { Text("Open test set") }
+            return@Section
+        }
+        Text(
+            "Track it in your test set. The app keeps this photo and its grade; when the card comes back from " +
+                "PSA, CGC or another company, enter the real grade to see how accurate the app is on your cards.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.height(6.dp))
+        Button(onClick = vm::trackCurrent, enabled = rec != null) { Text("Track this card") }
+    }
+}
+
 /** What the text readers saw, for troubleshooting misreads. */
 @Composable
 private fun OcrDebug(a: Analysis) {
@@ -823,7 +848,7 @@ private fun LabelCard(vm: MainViewModel, slab: SlabLabel?) {
 }
 
 @Composable
-private fun GraderPicker(selected: Grader, onSelect: (Grader) -> Unit, includeOther: Boolean) {
+internal fun GraderPicker(selected: Grader, onSelect: (Grader) -> Unit, includeOther: Boolean) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { open = true }) { Text("Grader: ${selected.displayName}") }

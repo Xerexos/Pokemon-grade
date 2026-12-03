@@ -352,6 +352,16 @@ class CardAnalyzer(
         )
     }
 
+    /**
+     * Grade kept photos again with this version of the grader (for the raw-card
+     * test set). [front] is the whole photo at grading size, [back] the back card.
+     */
+    suspend fun regrade(front: Bitmap, back: Bitmap?, outline: ManualOutline?): GradeResult = withContext(Dispatchers.Default) {
+        val f = grader.grade(front.toRgbImage(), outline)
+        val b = back?.let { runCatching { grader.grade(it.toRgbImage()) }.getOrNull() }
+        if (b != null) CardGrader.combineWithBack(f, b) else f
+    }
+
     /** Re-run authenticity and price for a different database match chosen by the user. */
     suspend fun withCard(a: Analysis, card: TcgCard, onProgress: (String) -> Unit = {}): Analysis {
         val candidates = if (a.candidates.any { it.id == card.id }) a.candidates else listOf(card) + a.candidates

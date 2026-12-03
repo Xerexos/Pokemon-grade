@@ -2,4 +2,6 @@
 <!-- Where the phone's camera app saves photos taken for PokéGrade. -->
 <paths>
     <cache-path name="captures" path="captures/" />
+    <!-- Test-set exports shared to other apps. -->
+    <cache-path name="exports" path="exports/" />
 </paths>

@@ -9,9 +9,11 @@ data class CardBounds(val left: Int, val top: Int, val right: Int, val bottom: I
 }
 
 /** Border widths in pixels, from the card's edge to the artwork frame. */
+@Serializable
 data class BorderWidths(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
 /** An outline set by hand: the card's edges and, optionally, the border widths. */
+@Serializable
 data class ManualOutline(val bounds: CardBounds, val borders: BorderWidths? = null)
 
 @Serializable
@@ -94,6 +96,9 @@ data class GradeResult(
     /** PSA-style label for a numeric grade. */
     fun label(): String = gradeLabel(overall)
 
+    /** The parts needed to score this grade against a real one later. */
+    fun toPrediction() = GradePrediction(overall, gradeLow ?: overall, gradeHigh ?: overall, subGrades, reliable, includesBack)
+
     companion object {
         fun gradeLabel(g: Double): String = when {
             g >= 9.75 -> "GEM MINT 10"
@@ -118,4 +123,15 @@ data class PhotoQuality(
     val cardFillRatio: Double,
     val acceptable: Boolean,
     val problems: List<String>,
+)
+
+/** A grade the app gave, kept small enough to store with a card until its real grade comes back. */
+@Serializable
+data class GradePrediction(
+    val overall: Double,
+    val low: Double,
+    val high: Double,
+    val subGrades: SubGrades,
+    val reliable: Boolean,
+    val includesBack: Boolean = false,
 )
