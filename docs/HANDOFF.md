@@ -3,7 +3,7 @@
 What a new session needs to pick up the work. User-facing docs are in `README.md` and `SETUP.md`.
 
 ## Working agreement
-- The default branch is `main`; `workflow_dispatch` workflows run on it. Each session works on its own branch; the owner may ask to merge it into `main` when done.
+- **Work only on `main`**: commit and push there directly (the owner's instruction), not on a session branch. `workflow_dispatch` workflows run on it.
 - The owner works **one feature at a time**: build it, report back, and **ask before starting the next**.
 - Never put secrets in chat or commits. Keys live in GitHub repository secrets.
 - APKs come from **Actions → Build Android APK → PokeGrade-apk**. A permanent upload key signs every build, so new APKs install over old ones.
