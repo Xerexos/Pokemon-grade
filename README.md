@@ -121,6 +121,19 @@ The grading thresholds and the back-check rules are hand-tuned. Labelled photos 
 
    This reports mean error, the share of cards graded within one grade, bias, and averages per true grade.
 
+### Accuracy test (GitHub)
+
+**Actions → Grading accuracy test → Run workflow** collects photos of graded cards from eBay, grades them with the app's grader, and puts a report on the run's page. It needs the `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` repository secrets (see below).
+
+The report shows:
+- the share of cards graded exactly right (after rounding), within half a grade, within 1 grade and within 2 grades
+- how often the real grade fell inside the app's likely range
+- the average error, bias and correlation
+- a breakdown by real grade
+- a table of real grade against app grade
+
+Only the numbers are kept, not the photos. The photos are of slabbed cards taken through plastic, so this is a harder test than a phone photo of a raw card.
+
 ### eBay scraper
 
 `tools/ebay/ebay_graded_scraper.py` collects listing photos of PSA/BGS/CGC-graded Pokémon cards through eBay's official Browse API. The grade comes from the listing title. It only uses the Python standard library.

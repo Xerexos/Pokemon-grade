@@ -3,6 +3,9 @@ package com.pokegrade.tools
 import com.pokegrade.core.auth.BackChecker
 import com.pokegrade.core.auth.BackFeatures
 import com.pokegrade.core.grading.CardGrader
+import com.pokegrade.core.grading.GradeAccuracy
+import com.pokegrade.core.grading.GradeResult
+import com.pokegrade.core.grading.GradedSample
 import com.pokegrade.core.image.RgbImage
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -15,7 +18,7 @@ import kotlin.random.Random
  * Developer tools that run the app's analysis on folders of labelled photos.
  *
  *   ./gradlew :tools:run --args="backs  samples/backs   [--write-model]"
- *   ./gradlew :tools:run --args="grades samples/graded"
+ *   ./gradlew :tools:run --args="grades samples/ebay [--report r.md] [--csv r.csv] [--raw] [--title T]"
  *
  * backs:  expects <dir>/real/ and <dir>/fake/ — prints how well each feature
  *         separates them, trains a logistic-regression model, reports held-out
@@ -27,7 +30,7 @@ import kotlin.random.Random
 fun main(args: Array<String>) {
     when (args.getOrNull(0)) {
         "backs" -> backs(File(args.getOrElse(1) { "samples/backs" }), args.contains("--write-model"))
-        "grades" -> grades(File(args.getOrElse(1) { "samples/graded" }))
+        "grades" -> grades(File(args.getOrElse(1) { "samples/graded" }), args)
         else -> println("usage: backs <dir> [--write-model] | grades <dir>")
     }
 }
@@ -109,7 +112,8 @@ private fun variance(v: List<Double>): Double {
 
 // ----------------------------------------------------------------- grades
 
-private fun grades(dir: File) {
+private fun grades(dir: File, args: Array<String>) {
+    fun opt(name: String) = args.indexOf(name).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
     val labelled: List<Pair<File, Double>> = run {
         val csv = File(dir, "labels.csv")
         if (csv.exists()) {
@@ -120,32 +124,55 @@ private fun grades(dir: File) {
             }
         } else {
             dir.listFiles().orEmpty().filter { it.isDirectory }.flatMap { sub ->
-                val g = sub.name.removePrefix("psa").toDoubleOrNull() ?: return@flatMap emptyList()
+                val g = sub.name.removePrefix("psa").substringAfterLast('-').toDoubleOrNull() ?: return@flatMap emptyList()
                 images(sub).map { it to g }
             }
         }
     }
     if (labelled.isEmpty()) { println("No labelled images found in $dir (use <grade>/ folders or labels.csv)."); return }
 
-    val grader = CardGrader()
-    val rows = labelled.mapNotNull { (f, truth) ->
-        val img = load(f) ?: return@mapNotNull null
-        val r = grader.grade(img)
-        Triple(f, truth, r)
+    val slabs = !args.contains("--raw")
+    val samples = labelled.mapIndexed { i, (f, truth) ->
+        if (i % 50 == 0) println("  ${i}/${labelled.size}…")
+        val img = load(f)
+        val r = img?.let { runCatching { if (slabs) gradeSlabPhoto(it) else CardGrader().grade(it) }.getOrNull() }
+        GradedSample(f.relativeTo(dir).path, truth, r)
     }
-    val reliable = rows.filter { it.third.reliable }
-    println("Graded ${rows.size} photos; ${reliable.size} were gradable (${rows.size - reliable.size} rejected as unreliable).")
-    if (reliable.isEmpty()) return
-    val errs = reliable.map { it.third.overall - it.second }
-    println("Mean absolute error: %.2f grades".format(errs.map(::abs).average()))
-    println("Within 1 grade: %.0f%%".format(100.0 * errs.count { abs(it) <= 1.0 } / errs.size))
-    println("Bias: %+.2f (positive = app grades too high)".format(errs.average()))
-    println("\nBy true grade:")
-    reliable.groupBy { it.second }.toSortedMap(compareByDescending { it }).forEach { (g, rs) ->
-        println("  %-5s n=%-4d app avg %.1f   corners %.1f edges %.1f surface %.1f centering %.1f".format(
-            g.toString(), rs.size, rs.map { it.third.overall }.average(),
-            rs.map { it.third.subGrades.corners }.average(), rs.map { it.third.subGrades.edges }.average(),
-            rs.map { it.third.subGrades.surface }.average(), rs.map { it.third.subGrades.centering }.average(),
-        ))
+    val acc = GradeAccuracy.of(samples)
+    val title = opt("--title") ?: "Grading accuracy: ${dir.name}"
+    val md = acc.toMarkdown(title)
+    println(md)
+    opt("--report")?.let { File(it).writeText(md); println("Report written to $it") }
+    opt("--csv")?.let { path ->
+        File(path).printWriter().use { w ->
+            w.println("file,real,app,low,high,gradable,centering,corners,edges,surface,issues")
+            samples.forEach { s ->
+                val r = s.result
+                val sub = r?.subGrades
+                w.println(listOf(
+                    s.name, s.truth, r?.overall ?: "", r?.gradeLow ?: "", r?.gradeHigh ?: "", s.gradable,
+                    sub?.centering ?: "", sub?.corners ?: "", sub?.edges ?: "", sub?.surface ?: "",
+                    "\"" + r?.reliabilityIssues.orEmpty().joinToString(" | ").replace("\"", "'") + "\"",
+                ).joinToString(","))
+            }
+        }
+        println("Per-photo results written to $path")
     }
+}
+
+/**
+ * A photo of a slabbed card: the grading label sits above the card. Try the
+ * whole photo, then with the top cut away in steps (where the label usually
+ * is), and keep the first measurement that finds a clean card outline.
+ */
+private fun gradeSlabPhoto(img: RgbImage): GradeResult {
+    var first: GradeResult? = null
+    for (cut in listOf(0.0, 0.12, 0.2, 0.28)) {
+        val top = (img.height * cut).toInt()
+        val area = if (top == 0) img else img.crop(0, top, img.width, img.height)
+        val r = CardGrader().grade(area)
+        if (first == null) first = r
+        if (r.reliable) return r
+    }
+    return first!!
 }

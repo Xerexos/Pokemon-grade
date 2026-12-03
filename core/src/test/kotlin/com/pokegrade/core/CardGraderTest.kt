@@ -322,3 +322,26 @@ class DefectsAndRangeTest {
         assertEquals(front.subGrades.centering, both.subGrades.centering)
     }
 }
+
+class GradeAccuracyTest {
+    @Test
+    fun measuresAgreementWithRealGrades() {
+        val grader = CardGrader()
+        val clean = grader.grade(SyntheticCard.draw())
+        val worn = grader.grade(SyntheticCard.draw(whiteCorners = 34, whiteEdge = true))
+        val samples = listOf(
+            com.pokegrade.core.grading.GradedSample("a", clean.overall, clean),          // exact
+            com.pokegrade.core.grading.GradedSample("b", clean.overall - 1, clean),      // off by 1
+            com.pokegrade.core.grading.GradedSample("c", worn.overall + 3, worn),        // off by 3
+            com.pokegrade.core.grading.GradedSample("d", 7.0, null),                     // not gradable
+        )
+        val acc = com.pokegrade.core.grading.GradeAccuracy.of(samples)
+        assertEquals(4, acc.photos)
+        assertEquals(3, acc.gradable)
+        assertEquals(1.0 / 3, acc.exact, 1e-9)
+        assertEquals(2.0 / 3, acc.withinOne, 1e-9)
+        assertEquals((0 + 1 + 3) / 3.0, acc.meanAbsError, 1e-9)
+        assertTrue(acc.toMarkdown().contains("Within 1 grade"))
+        println(acc.toMarkdown())
+    }
+}
