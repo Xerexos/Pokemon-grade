@@ -657,7 +657,8 @@ private fun WorthGradingCard(a: Analysis, vm: MainViewModel) {
 }
 
 /** A money or percent amount as typed into a field: exact, with a point ("39.99", "13"). */
-private fun amountText(v: Double): String = java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
+private fun amountText(v: Double): String =
+    java.math.BigDecimal.valueOf(v).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 
 /** Keep digits and one decimal mark; a comma (used in many countries) counts as the point. */
 private fun amountInput(v: String, max: Int): String {
@@ -702,10 +703,10 @@ private fun FeesDialog(vm: MainViewModel, onDone: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Per-card fee for each company's cheapest tier. Check their current price list before submitting.",
                     style = MaterialTheme.typography.bodySmall)
-                AmountField(ship, { ship = it }, "Shipping & insurance per card ($)", 6)
-                AmountField(sell, { sell = it }, "Selling fees (%)", 5)
+                AmountField(ship, { ship = it }, "Shipping & insurance per card ($)", 9)
+                AmountField(sell, { sell = it }, "Selling fees (%)", 6)
                 fees.forEach { (fee, text) ->
-                    AmountField(text.value, { text.value = it }, "${fee.grader} fee ($)" + if (!fee.confirmed) " – guess" else "", 7,
+                    AmountField(text.value, { text.value = it }, "${fee.grader} fee ($)" + if (!fee.confirmed) " – guess" else "", 9,
                         fee.note.takeIf { it.isNotBlank() })
                 }
             }

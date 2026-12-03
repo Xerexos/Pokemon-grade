@@ -65,13 +65,16 @@ class Settings(context: Context) {
 
     /** Return shipping + insurance share per card, USD. */
     var shippingPerCard: Double
-        get() = prefs.getFloat(KEY_SHIP, 10f).toDouble()
+        get() = cents(prefs.getFloat(KEY_SHIP, 10f))
         set(v) = prefs.edit().putFloat(KEY_SHIP, v.toFloat()).apply()
 
     /** Marketplace + payment fees when selling (eBay is about 13%). */
     var sellingFeePercent: Double
-        get() = prefs.getFloat(KEY_SELL, 13f).toDouble()
+        get() = cents(prefs.getFloat(KEY_SELL, 13f))
         set(v) = prefs.edit().putFloat(KEY_SELL, v.toFloat()).apply()
+
+    /** Saved as a float, so 4.99 reads back as 4.98999…; round to the cent. */
+    private fun cents(v: Float): Double = Math.round(v.toDouble() * 100) / 100.0
 
     fun resetGradingFees() = prefs.edit().remove(KEY_FEES).apply()
 
