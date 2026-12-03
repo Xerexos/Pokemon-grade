@@ -656,42 +656,61 @@ private fun WorthGradingCard(a: Analysis, vm: MainViewModel) {
     if (editing) FeesDialog(vm) { editing = false }
 }
 
+/** A money or percent amount as typed into a field: exact, with a point ("39.99", "13"). */
+private fun amountText(v: Double): String = java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
+
+/** Keep digits and one decimal mark; a comma (used in many countries) counts as the point. */
+private fun amountInput(v: String, max: Int): String {
+    val t = v.replace(',', '.').filter { it.isDigit() || it == '.' }
+    val dot = t.indexOf('.')
+    return (if (dot < 0) t else t.substring(0, dot + 1) + t.substring(dot + 1).replace(".", "")).take(max)
+}
+
+@Composable
+private fun AmountField(value: String, onChange: (String) -> Unit, label: String, max: Int, supporting: String? = null) {
+    OutlinedTextField(
+        value, { onChange(amountInput(it, max)) },
+        label = { Text(label) },
+        supportingText = supporting?.let { { Text(it) } },
+        isError = value.isNotEmpty() && value.toDoubleOrNull() == null,
+        singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
 @Composable
 private fun FeesDialog(vm: MainViewModel, onDone: () -> Unit) {
-    val fees = remember { vm.settings.gradingFees.map { it to mutableStateOf(GraderScales.fmt(it.feeUsd)) } }
-    var ship by remember { mutableStateOf(GraderScales.fmt(vm.settings.shippingPerCard)) }
-    var sell by remember { mutableStateOf(GraderScales.fmt(vm.settings.sellingFeePercent)) }
+    val fees = remember { vm.settings.gradingFees.map { it to mutableStateOf(amountText(it.feeUsd)) } }
+    var ship by remember { mutableStateOf(amountText(vm.settings.shippingPerCard)) }
+    var sell by remember { mutableStateOf(amountText(vm.settings.sellingFeePercent)) }
+    fun save() {
+        vm.saveGradingCosts(
+            fees.map { (fee, text) ->
+                text.value.toDoubleOrNull()?.let { v -> if (v == fee.feeUsd) fee else fee.copy(feeUsd = v, confirmed = true) } ?: fee
+            },
+            ship.toDoubleOrNull() ?: vm.settings.shippingPerCard,
+            sell.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: vm.settings.sellingFeePercent,
+        )
+        onDone()
+    }
     AlertDialog(
-        onDismissRequest = onDone,
+        // Closing with Back or a tap outside keeps the edits; only Cancel throws them away.
+        onDismissRequest = ::save,
         title = { Text("Grading fees & costs") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Per-card fee for each company's cheapest tier. Check their current price list before submitting.",
                     style = MaterialTheme.typography.bodySmall)
+                AmountField(ship, { ship = it }, "Shipping & insurance per card ($)", 6)
+                AmountField(sell, { sell = it }, "Selling fees (%)", 5)
                 fees.forEach { (fee, text) ->
-                    OutlinedTextField(
-                        text.value, { v -> text.value = v.filter { it.isDigit() || it == '.' }.take(7) },
-                        label = { Text("${fee.grader} fee ($)" + if (!fee.confirmed) " – guess" else "") },
-                        supportingText = { if (fee.note.isNotBlank()) Text(fee.note) },
-                        singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    )
+                    AmountField(text.value, { text.value = it }, "${fee.grader} fee ($)" + if (!fee.confirmed) " – guess" else "", 7,
+                        fee.note.takeIf { it.isNotBlank() })
                 }
-                OutlinedTextField(ship, { v -> ship = v.filter { it.isDigit() || it == '.' }.take(6) },
-                    label = { Text("Shipping & insurance per card ($)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(sell, { v -> sell = v.filter { it.isDigit() || it == '.' }.take(5) },
-                    label = { Text("Selling fees (%)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         },
-        confirmButton = {
-            Button(onClick = {
-                vm.saveGradingCosts(
-                    fees.map { (fee, text) -> text.value.toDoubleOrNull()?.let { fee.copy(feeUsd = it, confirmed = true) } ?: fee },
-                    ship.toDoubleOrNull() ?: vm.settings.shippingPerCard,
-                    sell.toDoubleOrNull() ?: vm.settings.sellingFeePercent,
-                )
-                onDone()
-            }) { Text("Save") }
-        },
+        confirmButton = { Button(onClick = ::save) { Text("Save") } },
         dismissButton = {
             Row {
                 TextButton(onClick = { vm.resetGradingFees(); onDone() }) { Text("Reset fees") }

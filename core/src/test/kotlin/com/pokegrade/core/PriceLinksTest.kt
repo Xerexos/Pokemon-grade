@@ -76,4 +76,18 @@ class PriceLinksTest {
         println(q)
         assertEquals("pokemon chinese Hisuian Growlithe 0205", q)
     }
+
+    /** An identified English card is searched by its main details, as sellers title it. */
+    @Test
+    fun queryForIdentifiedEnglishCardUsesNameSetAndNumber() {
+        val card = com.pokegrade.core.catalog.TcgCard(
+            id = "ex13-76", name = "Pichu δ", number = "76",
+            set = com.pokegrade.core.catalog.CardSet("ex13", "Holon Phantoms", printedTotal = 110),
+        )
+        val text = com.pokegrade.core.catalog.CardTextParser.parse(emptyList())
+        assertEquals("pokemon Pichu Holon Phantoms 76/110", PriceLinks.query(text, card, null))
+        // Promo-style numbers have no set total.
+        val promo = card.copy(name = "Pikachu ★", number = "SWSH020", set = card.set.copy(name = "SWSH Black Star Promos", printedTotal = 307))
+        assertEquals("pokemon Pikachu SWSH Black Star Promos SWSH020", PriceLinks.query(text, promo, null))
+    }
 }
