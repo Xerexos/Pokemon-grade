@@ -1,0 +1,55 @@
+# PokéGrade: project handoff
+
+What a new session needs to pick up the work. User-facing docs are in `README.md` and `SETUP.md`.
+
+## Working agreement
+- Develop on branch `ccr-b79e5035-jcpxct`. It is also the repo's default branch, so `workflow_dispatch` workflows can be run on it.
+- The owner works **one feature at a time**: build it, report back, and **ask before starting the next**.
+- Never put secrets in chat or commits. Keys live in GitHub repository secrets.
+- APKs come from **Actions → Build Android APK → PokeGrade-apk**. A permanent upload key signs every build, so new APKs install over old ones.
+
+## Layout
+| Path | What it is |
+|---|---|
+| `core/` | Pure Kotlin/JVM, unit-tested (about 70 tests): grading engine (`grading/CardGrader.kt`), OCR text parser, TCGdex and Scryfall clients, picture index (`catalog/CardIndex.kt`), authenticity and back checks, pricing, PSA client, Claude clients (`ai/`), accuracy metrics (`grading/GradeAccuracy.kt`). |
+| `app/` | Android app: Compose, CameraX, ML Kit OCR and barcodes, MediaPipe image embedder. `analysis/CardAnalyzer.kt` runs the pipeline; `analysis/CardRecognizer.kt` does picture recognition; `ui/` holds the screens. |
+| `tools/` | Developer CLI (`grades`, `backs`), eBay scraper (`ebay/`), picture-index builder (`index/build_card_index.py`), Firebase dataset puller (`dataset/`). |
+| `.github/workflows/` | `android.yml` (tests, APK and AAB, signing); `card-index.yml` (builds picture indexes and publishes the `card-index` release, monthly); `accuracy.yml` (eBay accuracy test, manual). |
+
+## Building and testing in a cloud session
+- Android can't be built here (no SDK or Google Maven); CI builds it.
+- To run core tests here, use a standalone Gradle build that includes only `:core` and `:tools`:
+  - `settings.gradle.kts`: `pluginManagement { repositories { mavenCentral(); gradlePluginPortal() } }`, `include(":core")` with `projectDir` pointing at the repo's `core`, and the same for `tools`.
+  - Then run `gradle :core:test`.
+- Check CI with `gh api repos/Xerexos/Pokemon-grade/actions/runs?head_sha=<sha>`.
+- From this sandbox, digitalgrading.ai, apps.apple.com, `data.scryfall.io` and the eBay API are blocked. Run eBay and Scryfall bulk work in GitHub Actions.
+
+## Features done
+| Area | Done |
+|---|---|
+| Grading | PSA-scale grade with centering, corners, edges and surface subgrades; defect map; likely-grade range; back grading; estimates for each grading company (PSA, BGS, CGC, SGC, TAG, ACE, DSG and more). |
+| Photo checks | Cut-off detection, scans cropped exactly to the card, impossible-centering check, **manual outline and centering tool** (`ui/AdjustOutlineScreen.kt`). |
+| Authenticity | Front checks against the official scan; back checks (with a saved reference back and an optional trained model). |
+| Identification | OCR in Latin, Japanese, Chinese and Korean; TCGdex lookup in the card's language. |
+| Magic | Supported via Scryfall. |
+| Picture recognition | Pokémon index bundled (9 MB, 20,724 cards); Magic index is an optional download (21.6 MB). |
+| AI | "Identify with AI" and the AI second opinion, using Claude with the user's API key. |
+| English version | Shown for foreign cards, with its price as a reference. |
+| Prices | TCGplayer and Cardmarket; eBay sold, eBay for sale and PriceCharting links (searched in English). |
+| Worth grading | Calculator, now always shown with a reason when it can't calculate. |
+| Slabs | Label OCR, barcode and QR codes, PSA cert lookup and populations. |
+| Collection | Scan history and collection. |
+| Shared dataset | Firebase dataset with consent and a privacy policy. |
+
+## Waiting on the owner
+1. **eBay developer keys.** Approval was pending. The owner adds the `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` repo secrets. Then run **Actions → Grading accuracy test** (PSA, grades 1-10, 40 per grade) and go through the report with the owner.
+   - Expect a weaker result on eBay slab photos (plastic and glare).
+   - Next step after that: tune the grader thresholds, or train a model, on that data.
+2. **PSA API access.** The API returns 403 "approved customers" until PSA approves the account (collectors-apis@collectors.com).
+3. **Raw photos before grading.** Suggested: the owner and friends photograph raw cards before sending them off, then record the real grades. This is the best test set, the same method as TCGTalk's review of Digital Grading Co.
+
+## Known limits and ideas
+- A busy, patterned playmat can still fool the outline finder.
+- Cards printed only in Asia aren't in the picture index; use the AI button for those.
+- The TCGdex API certificate expired on 2 Dec 2026 and was fixed by 3 Dec. If it breaks again, a pokemontcg.io fallback was offered.
+- Gaps against competitors: sports cards, iOS, and a published accuracy figure (being addressed by the accuracy test).
