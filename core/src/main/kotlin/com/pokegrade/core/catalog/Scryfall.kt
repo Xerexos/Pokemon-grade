@@ -160,9 +160,12 @@ class ScryfallClient(private val base: String = "https://api.scryfall.com") : Ca
     }
 }
 
-/** Sends each card to the right database: Magic to Scryfall, everything else to TCGdex. */
+/**
+ * Sends each card to the right database: Magic to Scryfall, everything else to
+ * TCGdex, with pokemontcg.io as the backup when TCGdex is down.
+ */
 class GameCatalog(
-    private val pokemon: CardCatalog = TcgDexClient(),
+    private val pokemon: CardCatalog = FallbackCatalog(TcgDexClient(), PokemonTcgIoClient()),
     private val magic: ScryfallClient = ScryfallClient(),
 ) : CardCatalog {
     override fun findCandidates(text: ParsedCardText) =
