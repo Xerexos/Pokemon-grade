@@ -73,6 +73,9 @@ jobs:
           UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease :app:bundleRelease --stacktrace
 
+      - name: List the assets packed into the APK
+        run: unzip -l app/build/outputs/apk/release/*.apk | grep " assets/"
+
       - uses: actions/upload-artifact@v7
         with:
           name: PokeGrade-apk

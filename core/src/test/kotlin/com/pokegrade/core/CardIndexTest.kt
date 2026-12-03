@@ -96,4 +96,13 @@ class CardIndexTest {
         println("Kotlin top 3: " + hits.joinToString { "${it.entry.name} #${it.entry.number} ${"%.3f".format(it.score)}" })
         assertEquals(expected, hits[0].entry.name + " #" + hits[0].entry.number)
     }
+
+    /** Android's build unpacks .gz assets, so the bundled index arrives plain. */
+    @Test
+    fun readsAnIndexThatIsNotGzipped() {
+        val gz = buildIndex(listOf(listOf(unit(FloatArray(8) { 1f }))), listOf("Pikachu"), listOf("25"))
+        val plain = java.util.zip.GZIPInputStream(ByteArrayInputStream(gz)).readBytes()
+        val index = CardIndex.read(ByteArrayInputStream(plain))
+        kotlin.test.assertEquals(1, index.size)
+    }
 }
