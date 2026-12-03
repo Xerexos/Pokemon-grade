@@ -4,6 +4,7 @@ import com.pokegrade.core.grading.CardGrader
 import com.pokegrade.core.image.RgbImage
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.random.Random
 import kotlin.test.Test
@@ -52,8 +53,12 @@ object Playmat {
     }
 
     /** The synthetic card at ([ox], [oy]) on a playmat; returns the photo. */
-    fun withCard(seed: Int, ox: Int = 170, oy: Int = 140, w: Int = 1000, h: Int = 1200, text: Boolean = true, zones: Boolean = false): RgbImage {
-        val card = SyntheticCard.draw(text = text, seed = seed)
+    fun withCard(
+        seed: Int, ox: Int = 170, oy: Int = 140, w: Int = 1000, h: Int = 1200, text: Boolean = true, zones: Boolean = false,
+        /** The card (not the mat) turned this many degrees clockwise about its centre. */
+        tilt: Double = 0.0,
+    ): RgbImage {
+        val card = SyntheticCard.draw(text = text, seed = seed).rotate(tilt)
         val px = draw(w, h, seed, zones)
         for (y in 0 until card.height) for (x in 0 until card.width) {
             val p = card.argb(x, y)
@@ -77,7 +82,7 @@ class PlaymatTest {
             val ok = abs(b.left - ox) <= 5 && abs(b.top - oy) <= 5 && abs(b.width - 630) <= 10 && abs(b.height - 879) <= 10
             if (ok && r.reliable) found++
             if (!ok && r.reliable) wrongButReliable++
-            if (!ok || !r.reliable) println("playmat zones=$zones seed=$seed: ok=$ok bounds=$b reliable=${r.reliable} ${r.reliabilityIssues}")
+            if (!ok || !r.reliable) println("playmat zones=$zones seed=$seed: ok=$ok tilt=${r.tiltDegrees} bounds=$b reliable=${r.reliable} ${r.reliabilityIssues}")
         }
         println("playmat zones=$zones: found $found / 30, wrong but reliable $wrongButReliable")
         return found to wrongButReliable
@@ -104,5 +109,48 @@ class PlaymatTest {
         assertTrue(grader.insideTexture(img, b).all { it < CardGrader.PLAIN_BORDER })
         assertTrue(grader.outsideTexture(img, b).count { it >= CardGrader.BUSY_OUTSIDE } >= 2)
         assertTrue(grader.grade(img).reliable)
+    }
+
+    /** Where the centre of a card at ([ox], [oy]) ends up after the photo is turned upright by [t] degrees. */
+    private fun centreAfter(ox: Int, oy: Int, t: Double, w: Int = 1000, h: Int = 1200): Pair<Double, Double> {
+        val px = ox + 315.0 - w / 2.0; val py = oy + 439.5 - h / 2.0
+        val a = Math.toRadians(t)
+        return (w / 2.0 + cos(a) * px - sin(a) * py) to (h / 2.0 + sin(a) * px + cos(a) * py)
+    }
+
+    @Test
+    fun straightensTiltedCardsOnPlaymats() {
+        var found = 0; var wrongButReliable = 0; var n = 0
+        for (tilt in listOf(-5.0, -3.0, -2.0, 2.0, 3.0, 5.0)) for (seed in 1..6) {
+            n++
+            val zones = seed % 2 == 0
+            val r = grader.grade(Playmat.withCard(seed, 190, 170, zones = zones, tilt = tilt))
+            val b = r.bounds
+            val (cx, cy) = centreAfter(190, 170, r.tiltDegrees)
+            val ok = abs(r.tiltDegrees + tilt) <= 0.5 && abs(b.width - 630) <= 12 && abs(b.height - 879) <= 14 &&
+                hypot((b.left + b.right) / 2.0 - cx, (b.top + b.bottom) / 2.0 - cy) <= 8
+            if (ok && r.reliable) found++
+            if (!ok && r.reliable) wrongButReliable++
+            if (!ok || !r.reliable) println("tilt $tilt seed $seed zones=$zones: est=${r.tiltDegrees} bounds=$b reliable=${r.reliable} ${r.reliabilityIssues}")
+        }
+        println("tilted on playmats: found $found / $n, wrong but reliable $wrongButReliable")
+        assertTrue(found >= n - 2, "found $found / $n")
+        assertEquals(0, wrongButReliable)
+    }
+
+    @Test
+    fun tiltedCardOnPlainTableGradesLikeAStraightOne() {
+        for (tilt in listOf(-4.0, 2.0)) {
+            val r = grader.grade(SyntheticCard.draw(text = true).rotate(tilt))
+            println("plain tilt $tilt: est=${r.tiltDegrees} overall=${r.overall} ${r.subGrades} ${r.bounds}")
+            assertTrue(abs(r.tiltDegrees + tilt) <= 0.5, "estimated ${r.tiltDegrees}")
+            assertTrue(r.reliable && r.overall >= 9.0, "overall ${r.overall}")
+        }
+    }
+
+    @Test
+    fun straightCardIsNotTurned() {
+        assertEquals(0.0, grader.grade(SyntheticCard.draw(text = true)).tiltDegrees)
+        for (seed in 1..4) assertEquals(0.0, grader.grade(Playmat.withCard(seed, zones = seed % 2 == 0)).tiltDegrees)
     }
 }

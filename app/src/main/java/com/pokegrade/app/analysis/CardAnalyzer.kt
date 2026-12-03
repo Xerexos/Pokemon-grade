@@ -129,9 +129,22 @@ class CardAnalyzer(
             .build(),
     )
 
-    suspend fun analyze(photo: Bitmap, onProgress: (String) -> Unit): Analysis {
+    suspend fun analyze(original: Bitmap, onProgress: (String) -> Unit): Analysis {
         // Downscale to the grader's working size so its bounds map 1:1 onto this bitmap.
-        val working = withContext(Dispatchers.Default) { downscale(photo, GRADER_SIZE) }
+        var photo = original
+        var working = withContext(Dispatchers.Default) { downscale(photo, GRADER_SIZE) }
+
+        // A card lying a few degrees off straight: turn the photo upright first, so
+        // the outline, crop, text reading and the hand outline tool all see it straight.
+        val tilt = withContext(Dispatchers.Default) { grader.estimateTilt(working.toRgbImage()) }
+        if (tilt != 0.0) {
+            onProgress("Straightening the card…")
+            withContext(Dispatchers.Default) {
+                // Cards are cropped at up to 2600 px, so a 4000 px copy keeps all the detail used.
+                photo = rotated(downscale(original, 4000), tilt)
+                working = downscale(photo, GRADER_SIZE)
+            }
+        }
 
         // Is it in a graded slab? Read the label (label text is small, so use a
         // high-resolution copy) and only measure the card below it.
@@ -147,6 +160,7 @@ class CardAnalyzer(
         onProgress("Measuring centering, corners, edges and surface…")
         var offsetY = slabOffset(slab, working.height)
         var (grade, cardBitmap) = measure(photo, working, offsetY)
+        if (tilt != 0.0) grade = grade.copy(tiltDegrees = tilt, notes = grade.notes + CardGrader.tiltNote(tilt))
 
         onProgress("Reading card text…")
         var (text, lines) = readText(cardBitmap)
@@ -159,6 +173,7 @@ class CardAnalyzer(
                 offsetY = (grade.bounds.top + inCrop.labelBottom * grade.bounds.height + 0.01 * working.height)
                     .toInt().coerceIn(0, working.height * 2 / 3)
                 measure(photo, working, offsetY).let { grade = it.first; cardBitmap = it.second }
+                if (tilt != 0.0) grade = grade.copy(tiltDegrees = tilt, notes = grade.notes + CardGrader.tiltNote(tilt))
                 readText(cardBitmap).let { text = it.first; lines = it.second }
             }
         }
@@ -313,7 +328,8 @@ class CardAnalyzer(
     /** Grade the part of the photo below [offsetY] and crop the card at full resolution. */
     private suspend fun measure(photo: Bitmap, working: Bitmap, offsetY: Int): Pair<GradeResult, Bitmap> {
         val area = if (offsetY > 0) crop(working, 0, offsetY, working.width, working.height - offsetY) else working
-        val grade = withContext(Dispatchers.Default) { grader.grade(area.toRgbImage()) }
+        // analyze() has already straightened the photo.
+        val grade = withContext(Dispatchers.Default) { grader.grade(area.toRgbImage(), straighten = false) }
         // Bounds are in the working image; crop the card from the full-resolution photo
         // (capped at 2000 px) so text reading, the AI check and uploads get the detail.
         val k = photo.width.toDouble() / working.width
@@ -393,7 +409,7 @@ class CardAnalyzer(
                 checks.add(0, AuthCheck("Back photo", CheckStatus.WARN, "Couldn't find the card's outline clearly; results may be off. Use a dark background.", 0.5))
             }
             // Grade the back's corners, edges and surface too.
-            val backGrade = runCatching { grader.grade(located.card) }.getOrNull()
+            val backGrade = runCatching { grader.grade(located.card, straighten = false) }.getOrNull() // already upright
             BackScan(located.card.toBitmap(), features, checks, located.outlineOk, backGrade)
         }
         val front = a.frontGrade ?: a.grade
@@ -585,6 +601,20 @@ class CardAnalyzer(
             if (long <= longSide) return bmp
             val s = longSide.toDouble() / long
             return Bitmap.createScaledBitmap(bmp, (bmp.width * s).roundToInt(), (bmp.height * s).roundToInt(), true)
+        }
+
+        /**
+         * [src] turned [degrees] clockwise about its centre, same size, with edge
+         * pixels repeated beyond the picture: the same as `RgbImage.rotate` in core,
+         * so the grader's tilt estimate applies to this bitmap.
+         */
+        fun rotated(src: Bitmap, degrees: Double): Bitmap {
+            val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+            val shader = android.graphics.BitmapShader(src, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
+            shader.setLocalMatrix(android.graphics.Matrix().apply { postRotate(degrees.toFloat(), src.width / 2f, src.height / 2f) })
+            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
+            android.graphics.Canvas(out).drawRect(0f, 0f, src.width.toFloat(), src.height.toFloat(), paint)
+            return out
         }
 
         private fun crop(src: Bitmap, left: Int, top: Int, width: Int, height: Int): Bitmap {

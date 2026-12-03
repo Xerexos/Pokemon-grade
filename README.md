@@ -11,7 +11,7 @@ An Android app that uses your phone camera to:
 | Step | What happens | Where it runs |
 |---|---|---|
 | Capture | CameraX preview with a card-shaped guide. The photo is cropped to the guide. You can also pick a photo from your gallery. | Phone |
-| Find the card | Looks for the strongest rectangle with a card's 63:88 shape. This ignores sleeves, toploaders, cases and the card's own inner frame. Each side is also checked up close (an edge along it, a plain border inside it, no line running on past the corners), so a busy playmat's printed lines aren't mistaken for the card. | Phone |
+| Find the card | Looks for the strongest rectangle with a card's 63:88 shape. This ignores sleeves, toploaders, cases and the card's own inner frame. Each side is also checked up close (an edge along it, a plain border inside it, no line running on past the corners), so a busy playmat's printed lines aren't mistaken for the card. A card lying up to about 7° off straight is turned upright first. | Phone |
 | Grade | Measures border widths (centering), looks for whitening and chips at corners and edges, and for scratches on the border, then maps them onto PSA's tolerances. If the photo can't be measured (no clean outline, too much glare, blurry), it says so instead of guessing. | Phone |
 | Identify | Google ML Kit text recognition reads the name, HP and number (e.g. `025/198`). Misreads of the stylised "ex" logo are corrected. | Phone |
 | Look up | Matches the card in the free [TCGdex](https://tcgdex.dev) database (or [pokemontcg.io](https://pokemontcg.io), English only, if TCGdex is down). When several printings match, it picks the one whose official image looks most like your photo. You can also search by name. | Internet |
@@ -90,7 +90,7 @@ The results screen can show the estimate the way each company would print it: PS
 
 - **Take the card out** of any sleeve, toploader or case.
 - Put it on a **dark, plain** surface. A white table hides edge whitening.
-- Use even light without glare, and hold the phone flat, directly above the card.
+- Use even light without glare, and hold the phone flat, directly above the card. A slightly tilted card is straightened automatically.
 - For the back check, first scan the back of a card you *know* is genuine and tap **Save as my reference back**. Later backs are compared with it under similar light.
 
 ## Improving accuracy with real data

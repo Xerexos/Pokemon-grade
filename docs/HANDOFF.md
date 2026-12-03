@@ -50,7 +50,7 @@ What a new session needs to pick up the work. User-facing docs are in `README.md
 3. **Raw photos before grading.** The app now has a test set for this: scan raw cards and tap "Track this card" before sending them off, then enter the real grades under My cards → Test set. Ask the owner for an export once a few dozen are back, and run `tools grades <dir> --raw` on it.
 
 ## Known limits and ideas
-- Busy playmats now work in synthetic tests, but a card tilted 2° or more on a busy mat is still often missed (the outline model is an upright rectangle). Not yet tested on real playmat photos.
+- Busy playmats and tilted cards (up to about 7°) work in synthetic tests (`PlaymatTest`), but haven't been tested on real playmat photos. Tilt: `CardGrader.estimateTilt` (coarse angle search on a half-size copy, then a Theil–Sen line fit to the edges); the app turns its photo with `CardAnalyzer.rotated`, which must stay identical to `RgbImage.rotate`. Straightening adds about 50 ms per photo on a desktop JVM.
 - Cards printed only in Asia aren't in the picture index; use the AI button for those.
 - The TCGdex API certificate expired on 2 Dec 2026 and was fixed by 3 Dec. The pokemontcg.io fallback now covers outages (English data only; that API fails about half its requests, so it retries 5 times).
 - Gaps against competitors: sports cards, iOS, and a published accuracy figure (being addressed by the accuracy test).

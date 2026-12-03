@@ -84,6 +84,11 @@ data class GradeResult(
     val gradeHigh: Double? = null,
     /** True once wear on the card's back has been folded in. */
     val includesBack: Boolean = false,
+    /**
+     * Degrees the photo was turned (see `RgbImage.rotate`) to set the card upright
+     * before measuring; [bounds] and [defects] are in the turned picture. 0 = not turned.
+     */
+    val tiltDegrees: Double = 0.0,
 ) {
     /** "8–9", or just "9" when the range is a single grade. */
     fun rangeLabel(): String? {
