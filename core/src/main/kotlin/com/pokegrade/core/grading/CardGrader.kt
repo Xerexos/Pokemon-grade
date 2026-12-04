@@ -40,8 +40,13 @@ class CardGrader(private val config: Config = Config()) {
      * @param manual the card outline (and optionally border widths) set by hand,
      *        in [photo]'s pixels. Skips the automatic outline search.
      */
-    fun grade(photo: RgbImage, manual: ManualOutline? = null): GradeResult {
-        val img = normalize(photo)
+    fun grade(photo: RgbImage, manual: ManualOutline? = null, straighten: Boolean = true): GradeResult {
+        // A card lying a few degrees off straight is turned upright first, so the
+        // outline search and border measurements see straight edges. Bounds in the
+        // result are then in the turned picture ([GradeResult.tiltDegrees]).
+        var img = normalize(photo)
+        val tilt = if (straighten && manual == null) estimateTilt(img) else 0.0
+        if (tilt != 0.0) img = img.rotate(tilt)
         val notes = mutableListOf<String>()
         val k = img.width.toDouble() / photo.width
         fun sc(v: Int) = (v * k).roundToInt()
@@ -100,6 +105,7 @@ class CardGrader(private val config: Config = Config()) {
         }
         if (surface > 0.03) notes += "Possible scratches, print lines or marks on the surface."
         notes += quality.problems
+        if (tilt != 0.0) notes += tiltNote(tilt)
         if (backgroundIsLight) notes += "Light background: whitening right at the edges can't be told apart from the table. A dark surface gives a more accurate grade."
 
         // Refuse to give a confident grade when the measurements can't be trusted.
@@ -151,6 +157,7 @@ class CardGrader(private val config: Config = Config()) {
             surfaceDefectRatio = round3(surface),
             photoQuality = quality,
             notes = notes,
+            tiltDegrees = tilt,
         )
     }
 
@@ -159,7 +166,7 @@ class CardGrader(private val config: Config = Config()) {
 
     /** Find and crop the card (used for backs, where no grading is needed). */
     fun locateCard(photo: RgbImage): LocatedCard {
-        val img = normalize(photo)
+        val img = normalize(photo).let { it.rotate(estimateTilt(it)) }
         val b = findCardBounds(img, mutableListOf())
         return LocatedCard(img.crop(b.left, b.top, b.right, b.bottom), b, lastAspectError <= 0.06 && !lastCutOff)
     }
@@ -190,7 +197,86 @@ class CardGrader(private val config: Config = Config()) {
         return max(dr, max(dg, db))
     }
 
-    internal fun findCardBounds(img: RgbImage, notes: MutableList<String>): CardBounds {
+    /**
+     * How many degrees to turn [img] (see [RgbImage.rotate]) so the card in it is
+     * upright, or 0 when it already is (within [TILT_MIN]) or no card is clear.
+     *
+     * A coarse search on a half-size copy tries a range of angles and keeps the
+     * one where the outline search finds the most card-like rectangle; upright
+     * wins unless another angle is clearly better. The exact angle then comes
+     * from fitting straight lines to the card's edges.
+     */
+    fun estimateTilt(img: RgbImage): Double {
+        val small = if (img.width > 700) img.resize(img.width / 2, img.height / 2) else img
+        val upright = bestOutline(small).score
+        var coarse = 0.0; var best = upright
+        fun tryAngle(a: Double) {
+            if (abs(a) > TILT_MAX) return
+            val sc = bestOutline(small.rotate(a)).score
+            if (sc > best) { best = sc; coarse = a }
+        }
+        TILT_STEPS.forEach(::tryAngle)
+        if (coarse != 0.0 && best <= upright * TILT_MARGIN) coarse = 0.0
+        if (coarse != 0.0) { val c = coarse; tryAngle(c - TILT_STEP / 2); tryAngle(c + TILT_STEP / 2) }
+
+        // Small tilts barely change the coarse score, so the edges decide: fit them
+        // around the best outline (upright or turned) and add what's left.
+        // A turn is only used when straight card edges are confirmed at that angle.
+        val turned = img.rotate(coarse)
+        val outline = bestOutline(turned).bounds ?: return 0.0
+        val fine = coarse + (edgeResidual(turned, outline) ?: return 0.0)
+        return if (abs(fine) < TILT_MIN) 0.0 else Math.round(fine * 100) / 100.0
+    }
+
+    /**
+     * How far off straight the card's edges still are around [b] in [img], as the
+     * extra degrees to turn it; null if too few edge points were found. Each side's
+     * slope is a Theil–Sen fit (median of pairwise slopes), which ignores the odd
+     * point that lands on the playmat; the answer is the median over the sides.
+     */
+    private fun edgeResidual(img: RgbImage, b: CardBounds): Double? {
+        val n = 24
+        val win = 14
+        fun side(vertical: Boolean, line: Int, from: Int, to: Int): Double? {
+            val pts = ArrayList<Pair<Double, Double>>()
+            for (i in 0 until n) {
+                val a = (from + (to - from) * (0.15 + 0.7 * i / (n - 1))).toInt()
+                var bestG = 0; var bestP = 0
+                for (d in -win..win) {
+                    val p = line + d
+                    val g = if (vertical) { if (p in 1 until img.width - 1) grad(img, p, a, true) else 0 }
+                            else { if (p in 1 until img.height - 1) grad(img, a, p, false) else 0 }
+                    if (g > bestG) { bestG = g; bestP = p }
+                }
+                if (bestG >= SIDE_EDGE) pts += a.toDouble() to bestP.toDouble()
+            }
+            if (pts.size < 8) return null
+            val slopes = ArrayList<Double>()
+            for (x in pts.indices) for (y in x + 1 until pts.size) {
+                val da = pts[y].first - pts[x].first
+                if (da != 0.0) slopes += (pts[y].second - pts[x].second) / da
+            }
+            val m = slopes.sorted()[slopes.size / 2]
+            // A vertical side leaning right going down was turned anticlockwise:
+            // turning clockwise by atan(m) undoes it. A horizontal side dropping
+            // to the right was turned clockwise.
+            return Math.toDegrees(kotlin.math.atan(m)) * (if (vertical) 1 else -1)
+        }
+        val est = listOfNotNull(
+            side(true, b.left, b.top, b.bottom), side(true, b.right - 1, b.top, b.bottom),
+            side(false, b.top, b.left, b.right), side(false, b.bottom - 1, b.left, b.right),
+        ).sorted()
+        if (est.size < 3) return null
+        val med = if (est.size % 2 == 1) est[est.size / 2] else (est[est.size / 2 - 1] + est[est.size / 2]) / 2
+        // The sides of a real card agree; scattered answers mean the edges weren't found.
+        if (est.count { abs(it - med) <= 0.5 } < 3) return null
+        return med.takeIf { abs(it) <= TILT_FIT_MAX }
+    }
+
+    private class Outline(val bounds: CardBounds?, val score: Double, val aspectErr: Double)
+
+    /** The most card-like upright rectangle in [img] and its score (0 = none). */
+    private fun bestOutline(img: RgbImage): Outline {
         val w = img.width
         val h = img.height
         val col = DoubleArray(w)
@@ -218,6 +304,9 @@ class CardGrader(private val config: Config = Config()) {
         val tc = peaks(rs, 0, (h * 0.45).toInt())
         val bc = peaks(rs, (h * 0.55).toInt(), h)
 
+        // Whole-photo sums can't tell a card edge from a long line printed on a
+        // playmat, so each card-shaped candidate is also checked locally: its sides
+        // need an edge along them that stops at the corners.
         var best: CardBounds? = null
         var bestScore = 0.0
         var bestAspectErr = 1.0
@@ -226,14 +315,26 @@ class CardGrader(private val config: Config = Config()) {
             val bh = bo.pos + 1 - t.pos
             if (bw < w * 0.3 || bh < h * 0.3) continue
             val err = abs(bw.toDouble() / bh - config.cardAspect) / config.cardAspect
+            if (err > 0.15) continue
             val strength = (l.norm + r.norm + t.norm + bo.norm) / 4
             val area = bw.toDouble() * bh / (w.toDouble() * h)
-            val score = strength * exp(-(err / 0.035) * (err / 0.035)) * sqrt(area)
+            val shape = exp(-(err / 0.035) * (err / 0.035)) * sqrt(area)
+            if (sqrt(strength) * shape <= bestScore) continue // can't win even with full local support
+            val score = sqrt(strength) * shape * sideEvidence(img, l.pos, t.pos, r.pos, bo.pos)
             if (score > bestScore) {
                 bestScore = score; bestAspectErr = err
                 best = CardBounds(l.pos, t.pos, r.pos + 1, bo.pos + 1)
             }
         }
+        return Outline(best, bestScore, bestAspectErr)
+    }
+
+    internal fun findCardBounds(img: RgbImage, notes: MutableList<String>): CardBounds {
+        val w = img.width
+        val h = img.height
+        val found = bestOutline(img)
+        val best = found.bounds
+        val bestAspectErr = found.aspectErr
         var b = best ?: CardBounds(0, 0, w, h)
         lastAspectError = if (best == null) 1.0 else bestAspectErr
         lastCutOff = false
@@ -241,7 +342,12 @@ class CardGrader(private val config: Config = Config()) {
         // photo is a tight scan whose edges are the card's edges, or the card runs
         // off the photo.
         if (best != null) {
-            val busy = outsideTexture(img, b).count { !it.isNaN() && it >= BUSY_OUTSIDE }
+            // A side counts only if the band just inside the outline is busy too. On a
+            // whole card that band is the plain printed border, so a busy playmat
+            // outside it doesn't mean the card is cut off.
+            val inside = insideTexture(img, b)
+            val busy = outsideTexture(img, b).withIndex()
+                .count { (i, t) -> !t.isNaN() && t >= BUSY_OUTSIDE && !(inside[i] < PLAIN_BORDER) }
             if (busy >= 2) {
                 val imageAspectErr = abs(w.toDouble() / h - config.cardAspect) / config.cardAspect
                 if (imageAspectErr < 0.05 && photoEdgesAreBorder(img)) {
@@ -260,6 +366,88 @@ class CardGrader(private val config: Config = Config()) {
             notes += "Card outline looks skewed (aspect ${"%.2f".format(aspect)}). Hold the phone flat above the card."
         }
         return b
+    }
+
+    /**
+     * Local evidence (0..1) that the rectangle with edges at columns [l], [r] and
+     * rows [t], [b] is a card's outline: an edge along most of each side, and no
+     * straight line carrying on past the corners (as a playmat's printed lines do).
+     */
+    private fun sideEvidence(img: RgbImage, l: Int, t: Int, r: Int, b: Int): Double {
+        val w = img.width; val h = img.height
+        val n = 32
+        // Fraction of points along a side with a clear edge within 2 px of it.
+        fun support(vertical: Boolean, line: Int, from: Int, to: Int): Double {
+            var hit = 0
+            for (i in 0 until n) {
+                val a = from + (to - from) * (0.12 + 0.76 * i / (n - 1))
+                var g = 0
+                for (d in -2..2) {
+                    val p = line + d
+                    g = max(g, if (vertical) { if (p in 0 until w) grad(img, p, a.toInt(), true) else 0 }
+                               else { if (p in 0 until h) grad(img, a.toInt(), p, false) else 0 })
+                }
+                if (g >= SIDE_EDGE) hit++
+            }
+            return hit.toDouble() / n
+        }
+        // How clearly a straight line carries on past both ends of a side: the
+        // share of samples beyond the corner with a sharp colour change right on
+        // the line. A printed playmat line shows in nearly all of them; artwork and
+        // texture only now and then. 0 = nothing continues, 1 = a clear line.
+        fun overrun(vertical: Boolean, line: Int, from: Int, to: Int): Double {
+            if (line - 10 < 0 || line + 10 >= (if (vertical) w else h)) return 0.0
+            val len = to - from
+            val prof = IntArray(21)
+            var worst = 0.0
+            for (end in 0..1) {
+                var count = 0; var hits = 0
+                for (i in 0 until 16) {
+                    val off = len * (0.05 + 0.12 * i / 15)
+                    val a = (if (end == 0) from - off else to + off).toInt()
+                    if (a < 0 || a >= (if (vertical) h else w)) continue
+                    count++
+                    for (k in -10..10) prof[k + 10] = if (vertical) grad(img, line + k, a, true) else grad(img, a, line + k, false)
+                    val peak = (8..12).maxOf { prof[it] }
+                    val base = ((0..4) + (16..20)).map { prof[it] }.sorted()[5]
+                    if (peak >= SIDE_EDGE && peak >= base * 2) hits++
+                }
+                if (count >= 6) worst = max(worst, ((hits.toDouble() / count - 0.5) / 0.5).coerceIn(0.0, 1.0))
+            }
+            return worst
+        }
+        // Just inside a card's edge is its plain printed border; just inside the
+        // artwork frame is busy artwork. Full-art cards are busy on every side, so
+        // this only ranks candidates against each other.
+        val plainAlong = PLAIN_BORDER * 0.7
+        val cw = r - l
+        val d0 = max(3, (cw * 0.013).roundToInt()); val d1 = max(d0 + 2, (cw * 0.024).roundToInt())
+        fun plain(vertical: Boolean, line: Int, dir: Int, from: Int, to: Int): Double {
+            var sum = 0.0; var count = 0
+            for (i in 0 until 24) {
+                val a = (from + (to - from) * (0.2 + 0.6 * i / 23)).toInt()
+                var d = d0
+                while (d <= d1) {
+                    val p = line + dir * d
+                    // Only the change along the side: artwork varies every way, but a
+                    // scratch or print line running along the border doesn't.
+                    if (vertical && p in 1 until w - 1) { sum += grad(img, p, a, false); count++ }
+                    if (!vertical && p in 1 until h - 1) { sum += grad(img, a, p, true); count++ }
+                    d += 2
+                }
+            }
+            val t = if (count == 0) 0.0 else sum / count
+            return 1.0 - PLAIN_WEIGHT * ((t - plainAlong) / plainAlong).coerceIn(0.0, 1.0)
+        }
+        // A side scores well with an edge along it, no line running on past the
+        // corners, and a plain border inside it.
+        val sides = listOf(
+            (1 - SUPPORT_WEIGHT + SUPPORT_WEIGHT * support(true, l, t, b)) * (1 - 0.8 * overrun(true, l, t, b)) * plain(true, l, 1, t, b),
+            (1 - SUPPORT_WEIGHT + SUPPORT_WEIGHT * support(true, r, t, b)) * (1 - 0.8 * overrun(true, r, t, b)) * plain(true, r, -1, t, b),
+            (1 - SUPPORT_WEIGHT + SUPPORT_WEIGHT * support(false, t, l, r)) * (1 - 0.8 * overrun(false, t, l, r)) * plain(false, t, 1, l, r),
+            (1 - SUPPORT_WEIGHT + SUPPORT_WEIGHT * support(false, b, l, r)) * (1 - 0.8 * overrun(false, b, l, r)) * plain(false, b, -1, l, r),
+        )
+        return sides.average() * 0.7 + sides.min() * 0.3
     }
 
     /**
@@ -295,9 +483,37 @@ class CardGrader(private val config: Config = Config()) {
         )
     }
 
+    /**
+     * How busy the band just inside the outline is on each side (left, top,
+     * right, bottom), in the same units as [outsideTexture]. On a whole card with
+     * a border this band is the plain printed border.
+     */
+    internal fun insideTexture(img: RgbImage, b: CardBounds): DoubleArray {
+        val d0 = max(2, (b.width * 0.006).roundToInt())
+        val d1 = max(d0 + 2, (b.width * 0.026).roundToInt())
+        fun strip(x0: Int, y0: Int, x1: Int, y1: Int): Double {
+            var s = 0.0; var n = 0
+            var y = max(1, y0)
+            while (y < min(img.height - 1, y1)) {
+                var x = max(1, x0)
+                while (x < min(img.width - 1, x1)) { s += max(grad(img, x, y, true), grad(img, x, y, false)); n++; x += 2 }
+                y += 2
+            }
+            return if (n == 0) Double.NaN else s / n
+        }
+        val mx0 = b.left + (b.width * 0.2).toInt(); val mx1 = b.right - (b.width * 0.2).toInt()
+        val my0 = b.top + (b.height * 0.2).toInt(); val my1 = b.bottom - (b.height * 0.2).toInt()
+        return doubleArrayOf(
+            strip(b.left + d0, my0, b.left + d1, my1),
+            strip(mx0, b.top + d0, mx1, b.top + d1),
+            strip(b.right - d1, my0, b.right - d0, my1),
+            strip(mx0, b.bottom - d1, mx1, b.bottom - d0),
+        )
+    }
+
     private data class Peak(val pos: Int, val norm: Double)
 
-    /** Up to 6 strongest local maxima in [from, to), normalised to the window's max. */
+    /** Up to 8 strongest local maxima in [from, to), normalised to the window's max. */
     private fun peaks(p: DoubleArray, from: Int, to: Int): List<Peak> {
         if (to - from < 5) return emptyList()
         var mx = 0.0
@@ -310,7 +526,7 @@ class CardGrader(private val config: Config = Config()) {
         val picked = mutableListOf<Int>()
         for (i in found) {
             if (picked.none { abs(it - i) < 4 }) picked += i
-            if (picked.size == 6) break
+            if (picked.size == 8) break
         }
         return picked.map { Peak(it, p[it] / mx) }
     }
@@ -718,6 +934,23 @@ class CardGrader(private val config: Config = Config()) {
         val EDGE_NAMES = listOf("Top", "Right", "Bottom", "Left")
         /** Outside-the-outline texture that means printed card detail, not a table (wood ≈ 7, playmat ≈ 8, card print 15+). */
         internal const val BUSY_OUTSIDE = 12.0
+        /** Tilts tried when straightening a card, in degrees, then refined to a quarter degree. */
+        private const val TILT_STEP = 1.5
+        private const val TILT_MAX = 7.5
+        private val TILT_STEPS = listOf(-1.5, 1.5, -3.0, 3.0, -4.5, 4.5, -6.0, 6.0, -7.5, 7.5)
+        /** A tilted outline must score this much better than upright to be used. */
+        private const val TILT_MARGIN = 1.1
+        /** Smaller tilts are left alone: they don't upset the measurements. */
+        private const val TILT_MIN = 0.75
+        /** Most the edge fit may add to the coarse angle. */
+        private const val TILT_FIT_MAX = 2.5
+        /** Colour step that counts as an edge when checking a candidate outline's sides. */
+        private const val SIDE_EDGE = 28
+        /** How much a candidate side loses when it has no plain border inside it, or patchy edge support. */
+        private const val PLAIN_WEIGHT = 0.7
+        private const val SUPPORT_WEIGHT = 0.8
+        /** Below this, the band inside the outline is a plain border. */
+        internal const val PLAIN_BORDER = 9.0
 
         /** PSA front-centering tolerances: (worst side share → grade). */
         private val CENTERING_CURVE = listOf(
@@ -733,6 +966,9 @@ class CardGrader(private val config: Config = Config()) {
         private val SURFACE_CURVE = listOf(
             0.0 to 10.0, 0.01 to 9.5, 0.03 to 8.5, 0.06 to 7.0, 0.12 to 5.0, 0.25 to 3.0, 0.45 to 1.0,
         )
+
+        /** Note shown when a photo was turned upright before grading. */
+        fun tiltNote(tilt: Double) = "The card was ${"%.1f".format(abs(tilt))}° off straight; the photo was turned upright before measuring."
 
         fun centeringScore(worstSkew: Double) = interpolate(CENTERING_CURVE, worstSkew)
 

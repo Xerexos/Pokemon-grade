@@ -3,6 +3,9 @@ package com.pokegrade.app.data
 import android.content.Context
 import android.graphics.Bitmap
 import com.pokegrade.app.analysis.CardAnalyzer
+import com.pokegrade.core.grading.GradePrediction
+import com.pokegrade.core.grading.ManualOutline
+import com.pokegrade.core.grading.RealGrade
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,6 +44,18 @@ data class ScanRecord(
     val inCollection: Boolean = false,
     val binder: String = DEFAULT_BINDER,
     val quantity: Int = 1,
+    /** In the raw-card test set: photographed before it was sent for grading. */
+    val tracked: Boolean = false,
+    val trackedAt: Long? = null,
+    /** The app's grade when tracked (or last re-graded), to compare with [real]. */
+    val prediction: GradePrediction? = null,
+    /** Kept photo files for re-grading: the whole front photo at grading size, and the back card. */
+    val photo: String? = null,
+    val backPhoto: String? = null,
+    /** Outline set by hand on [photo], reused when re-grading. */
+    val outline: ManualOutline? = null,
+    /** The grade the card really got, once it's back. */
+    val real: RealGrade? = null,
 ) {
     /** Grade shown in lists: the slab's if graded, else the app's estimate. */
     val gradeText: String?
@@ -73,6 +88,7 @@ private data class StoreFile(
 class ScanStore(context: Context) {
     private val dir = File(context.filesDir, "scans").apply { mkdirs() }
     private val thumbs = File(dir, "thumbs").apply { mkdirs() }
+    private val photos = File(dir, "photos").apply { mkdirs() }
     private val index = File(dir, "index.json")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val lock = Mutex()
@@ -92,6 +108,14 @@ class ScanStore(context: Context) {
                 binder = existing?.binder ?: record.binder,
                 quantity = existing?.quantity ?: record.quantity,
                 thumbnail = existing?.thumbnail ?: record.thumbnail,
+                // So is the test set; re-checks keep it.
+                tracked = existing?.tracked ?: record.tracked,
+                trackedAt = existing?.trackedAt ?: record.trackedAt,
+                prediction = existing?.prediction ?: record.prediction,
+                photo = existing?.photo ?: record.photo,
+                backPhoto = existing?.backPhoto ?: record.backPhoto,
+                outline = existing?.outline ?: record.outline,
+                real = existing?.real ?: record.real,
             )
             if (r.thumbnail == null && thumbnail != null) {
                 val name = "${r.id}.jpg"
@@ -101,12 +125,12 @@ class ScanStore(context: Context) {
                 r = r.copy(thumbnail = name)
             }
             val others = file.scans.filter { it.id != r.id }
-            // Keep the newest 200 history entries; collection cards are always kept.
+            // Keep the newest 200 history entries; collection and test-set cards are always kept.
             val history = (listOf(r) + others).sortedByDescending { it.createdAt }
-            val kept = history.filter { it.inCollection } +
-                history.filter { !it.inCollection }.take(MAX_HISTORY)
+            val kept = history.filter { it.inCollection || it.tracked } +
+                history.filter { !it.inCollection && !it.tracked }.take(MAX_HISTORY)
             val dropped = history - kept.toSet()
-            dropped.forEach { d -> d.thumbnail?.let { File(thumbs, it).delete() } }
+            dropped.forEach(::deleteFiles)
             val out = kept.sortedByDescending { it.createdAt }
             write(file.copy(scans = out))
             out
@@ -125,7 +149,7 @@ class ScanStore(context: Context) {
     suspend fun delete(id: String): List<ScanRecord> = withContext(Dispatchers.IO) {
         lock.withLock {
             val file = read()
-            file.scans.firstOrNull { it.id == id }?.thumbnail?.let { File(thumbs, it).delete() }
+            file.scans.firstOrNull { it.id == id }?.let(::deleteFiles)
             val out = file.scans.filter { it.id != id }
             write(file.copy(scans = out))
             out
@@ -147,6 +171,53 @@ class ScanStore(context: Context) {
         }
 
     fun thumbnailFile(r: ScanRecord): File? = r.thumbnail?.let { File(thumbs, it) }?.takeIf { it.exists() }
+
+    fun photoFile(name: String?): File? = name?.let { File(photos, it) }?.takeIf { it.exists() }
+
+    /**
+     * Add a scan to the raw-card test set, keeping its photos so it can be
+     * re-graded by later versions of the app. [front] is the whole photo at
+     * grading size; [back] the back card, if it was scanned.
+     */
+    suspend fun track(id: String, front: Bitmap, back: Bitmap?, prediction: GradePrediction, outline: ManualOutline?): List<ScanRecord> =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val file = read()
+                val frontName = "${id}_front.jpg"
+                File(photos, frontName).outputStream().use { front.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                val backName = back?.let { b ->
+                    "${id}_back.jpg".also { n -> File(photos, n).outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 92, it) } }
+                }
+                val out = file.scans.map {
+                    if (it.id != id) it else it.copy(
+                        tracked = true, trackedAt = it.trackedAt ?: System.currentTimeMillis(),
+                        prediction = prediction, photo = frontName, backPhoto = backName, outline = outline,
+                    )
+                }
+                write(file.copy(scans = out))
+                out
+            }
+        }
+
+    /** Take a scan out of the test set and delete its kept photos. */
+    suspend fun untrack(id: String): List<ScanRecord> = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val file = read()
+            val out = file.scans.map { r ->
+                if (r.id != id) r else {
+                    listOfNotNull(r.photo, r.backPhoto).forEach { File(photos, it).delete() }
+                    r.copy(tracked = false, trackedAt = null, photo = null, backPhoto = null, real = null)
+                }
+            }
+            write(file.copy(scans = out))
+            out
+        }
+    }
+
+    private fun deleteFiles(r: ScanRecord) {
+        r.thumbnail?.let { File(thumbs, it).delete() }
+        listOfNotNull(r.photo, r.backPhoto).forEach { File(photos, it).delete() }
+    }
 
     private fun read(): StoreFile =
         if (!index.exists()) StoreFile()

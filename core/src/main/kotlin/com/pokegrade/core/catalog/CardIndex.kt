@@ -114,8 +114,16 @@ class CardIndex private constructor(
 
     companion object {
         /** Reads an index file (gzip). */
+        /**
+         * Reads an index, gzipped or plain. Android's build unpacks `.gz` files in
+         * `assets/` (and drops the `.gz`), so the bundled copy arrives plain.
+         */
         fun read(input: InputStream): CardIndex {
-            val inp = DataInputStream(GZIPInputStream(input.buffered(), 1 shl 16).buffered(1 shl 16))
+            val buffered = input.buffered(1 shl 16)
+            buffered.mark(2)
+            val gzipped = buffered.read() == 0x1f && buffered.read() == 0x8b
+            buffered.reset()
+            val inp = DataInputStream((if (gzipped) GZIPInputStream(buffered, 1 shl 16) else buffered).buffered(1 shl 16))
             val magic = ByteArray(4).also { inp.readFully(it) }
             require(String(magic, Charsets.US_ASCII) == "PGCI") { "Not a card index file" }
             val head = le(inp, 12)

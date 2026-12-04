@@ -110,14 +110,32 @@ object PriceLinks {
             ?: text.number
         val parts = mutableListOf("pokemon")
         LANGUAGE_WORD[lang]?.let(parts::add)
-        name?.let(parts::add)
-        number?.let(parts::add)
+        name?.let(::searchWords)?.takeIf { it.isNotBlank() }?.let(parts::add)
+        if (card != null && lang == "en") {
+            // An identified English card: search the way sellers title it, from the
+            // card's main details: name, set and number out of the set total
+            // ("Pichu Holon Phantoms 76/110").
+            card.set.name.takeIf { it.isNotBlank() }?.let(::searchWords)?.let(parts::add)
+            val total = card.set.printedTotal
+            parts += if (total != null && card.number.all { it.isDigit() }) "${card.number}/$total" else card.number
+        } else {
+            number?.let(parts::add)
+        }
         if (slab != null) {
             (slab.grader?.name ?: slab.company)?.let(parts::add)
             slab.grade?.let { parts += if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }
         }
         return parts.joinToString(" ")
     }
+
+    /**
+     * Words as sellers type them: symbols printed on cards (δ delta species, ★ gold
+     * star, ♀/♂) are dropped, since they aren't in listing titles and can upset
+     * the marketplaces' search.
+     */
+    private fun searchWords(s: String): String =
+        s.map { c -> if (c !in "δΔ" && (c.isLetterOrDigit()) || c == ' ' || c == '\'' || c == '-' || c == '.' || c == '&') c else ' ' }
+            .joinToString("").replace(Regex("""\s+"""), " ").trim()
 
     fun links(query: String): List<PriceLink> {
         val q = URLEncoder.encode(query, "UTF-8")

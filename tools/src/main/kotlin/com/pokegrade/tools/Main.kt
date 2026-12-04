@@ -226,7 +226,9 @@ private fun crops(dir: File, args: Array<String>) {
                 abs(aspect / CARD_ASPECT - 1) > 0.08 -> { skipped.merge("not card-shaped", 1, Int::plus); return@forEachIndexed }
                 b.height < 200 -> { skipped.merge("card too small", 1, Int::plus); return@forEachIndexed }
             }
-            val card = area.crop(b.left, b.top, b.right, b.bottom).resize(width, height)
+            // Bounds are in the straightened picture when the grader turned it.
+            val upright = if (r.tiltDegrees != 0.0) area.rotate(r.tiltDegrees) else area
+            val card = upright.crop(b.left, b.top, b.right, b.bottom).resize(width, height)
             val name = "cards/%05d.jpg".format(kept++)
             save(card, File(out, name))
             val s = r.subGrades

@@ -85,3 +85,19 @@ class TcgDexLiveTest {
         assertEquals("de", cards.first().language)
     }
 }
+
+/** Hits the real pokemontcg.io API. Runs only with LIVE_API=1. */
+class PokemonTcgIoLiveTest {
+    @Test
+    fun findsBaseCharizard() {
+        if (System.getenv("LIVE_API") != "1") return
+        val text = CardTextParser.parse(listOf(
+            OcrLine("Charizard", 0.1, 0.03, 0.04),
+            OcrLine("120 HP", 0.75, 0.03, 0.03),
+            OcrLine("4/102", 0.85, 0.95, 0.01),
+        ))
+        val cards = com.pokegrade.core.catalog.PokemonTcgIoClient().findCandidates(text)
+        println(cards.map { "${it.id} ${it.name} ${it.number}/${it.set.printedTotal}" })
+        assertEquals("ptcg:base1-4", cards.first().id)
+    }
+}

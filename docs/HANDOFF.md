@@ -3,7 +3,7 @@
 What a new session needs to pick up the work. User-facing docs are in `README.md` and `SETUP.md`.
 
 ## Working agreement
-- Develop on branch `ccr-b79e5035-jcpxct`. It is also the repo's default branch, so `workflow_dispatch` workflows can be run on it.
+- **Work only on `main`**: commit and push there directly (the owner's instruction), not on a session branch. `workflow_dispatch` workflows run on it.
 - The owner works **one feature at a time**: build it, report back, and **ask before starting the next**.
 - Never put secrets in chat or commits. Keys live in GitHub repository secrets.
 - APKs come from **Actions → Build Android APK → PokeGrade-apk**. A permanent upload key signs every build, so new APKs install over old ones.
@@ -28,9 +28,9 @@ What a new session needs to pick up the work. User-facing docs are in `README.md
 | Area | Done |
 |---|---|
 | Grading | PSA-scale grade with centering, corners, edges and surface subgrades; defect map; likely-grade range; back grading; estimates for each grading company (PSA, BGS, CGC, SGC, TAG, ACE, DSG and more). |
-| Photo checks | Cut-off detection, scans cropped exactly to the card, impossible-centering check, **manual outline and centering tool** (`ui/AdjustOutlineScreen.kt`). |
+| Photo checks | Cut-off detection, scans cropped exactly to the card, impossible-centering check, **manual outline and centering tool** (`ui/AdjustOutlineScreen.kt`). Busy playmats: candidate outlines are checked side by side (`CardGrader.sideEvidence`), and the cut-off check ignores a busy mat when the border inside the outline is plain. Tested on synthetic mats (`PlaymatTest`). |
 | Authenticity | Front checks against the official scan; back checks (with a saved reference back and an optional trained model). |
-| Identification | OCR in Latin, Japanese, Chinese and Korean; TCGdex lookup in the card's language. |
+| Identification | OCR in Latin, Japanese, Chinese and Korean; TCGdex lookup in the card's language. pokemontcg.io (English only) takes over when TCGdex fails, and TCGdex is skipped for two minutes after a failure (`catalog/PokemonTcgIoClient.kt`, `FallbackCatalog`). |
 | Magic | Supported via Scryfall. |
 | Picture recognition | Pokémon index bundled (9 MB, 20,724 cards); Magic index is an optional download (21.6 MB). |
 | Trained grading model | Pipeline built: `tools crops` → `tools/model/train_grade_model.py` (MobileNetV3-Small, soft labels over grades 1-10, TFLite) → `grade-model` release → bundled by `android.yml` → `analysis/GradeModel.kt` blends it in (`core/grading/GradeModel.kt`). Workflow **Train grading model**. No model trained yet (no photos). |
@@ -40,6 +40,7 @@ What a new session needs to pick up the work. User-facing docs are in `README.md
 | Worth grading | Calculator, now always shown with a reason when it can't calculate. |
 | Slabs | Label OCR, barcode and QR codes, PSA cert lookup and populations. |
 | Collection | Scan history and collection. |
+| Raw-card test set | "Track this card" on a raw card's results keeps its photo and grade; **My cards → Test set** takes the real grade when it's back and shows accuracy; re-grade all; export zip (`labels.csv` works with `tools grades <dir> --raw`). Logic in `core/grading/RawTestSet.kt`, screen `ui/TestSetScreen.kt`. |
 | Shared dataset | Firebase dataset with consent and a privacy policy. |
 
 ## Waiting on the owner
@@ -47,10 +48,10 @@ What a new session needs to pick up the work. User-facing docs are in `README.md
    - Expect a weaker result on eBay slab photos (plastic and glare).
    - Next step after that: tune the grader thresholds, or train a model, on that data.
 2. **PSA API access.** The API returns 403 "approved customers" until PSA approves the account (collectors-apis@collectors.com).
-3. **Raw photos before grading.** Suggested: the owner and friends photograph raw cards before sending them off, then record the real grades. This is the best test set, the same method as TCGTalk's review of Digital Grading Co.
+3. **Raw photos before grading.** The app now has a test set for this: scan raw cards and tap "Track this card" before sending them off, then enter the real grades under My cards → Test set. Ask the owner for an export once a few dozen are back, and run `tools grades <dir> --raw` on it.
 
 ## Known limits and ideas
-- A busy, patterned playmat can still fool the outline finder.
+- Busy playmats and tilted cards (up to about 7°) work in synthetic tests (`PlaymatTest`), but haven't been tested on real playmat photos. Tilt: `CardGrader.estimateTilt` (coarse angle search on a half-size copy, then a Theil–Sen line fit to the edges); the app turns its photo with `CardAnalyzer.rotated`, which must stay identical to `RgbImage.rotate`. Straightening adds about 50 ms per photo on a desktop JVM.
 - Cards printed only in Asia aren't in the picture index; use the AI button for those.
-- The TCGdex API certificate expired on 2 Dec 2026 and was fixed by 3 Dec. If it breaks again, a pokemontcg.io fallback was offered.
+- The TCGdex API certificate expired on 2 Dec 2026 and was fixed by 3 Dec. The pokemontcg.io fallback now covers outages (English data only; that API fails about half its requests, so it retries 5 times).
 - Gaps against competitors: sports cards, iOS, and a published accuracy figure (being addressed by the accuracy test).

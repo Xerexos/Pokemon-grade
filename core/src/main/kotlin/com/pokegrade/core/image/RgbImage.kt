@@ -59,6 +59,31 @@ class RgbImage(val width: Int, val height: Int, val pixels: IntArray) {
         return RgbImage(newW, newH, out)
     }
 
+    /**
+     * Rotated by [degrees] about the centre, same size; pixels from outside the
+     * picture repeat its nearest edge. Matches Android's `Canvas.rotate(degrees, w/2, h/2)`
+     * with a clamped bitmap shader, so the app can turn a full-size photo the same way.
+     * Positive turns the picture clockwise on screen.
+     */
+    fun rotate(degrees: Double): RgbImage {
+        if (degrees == 0.0) return this
+        val a = Math.toRadians(degrees)
+        val c = kotlin.math.cos(a); val s = kotlin.math.sin(a)
+        val cx = width / 2.0; val cy = height / 2.0
+        val out = IntArray(width * height)
+        for (y in 0 until height) {
+            val dy = y + 0.5 - cy
+            for (x in 0 until width) {
+                val dx = x + 0.5 - cx
+                // Inverse of a clockwise turn, to find where each pixel came from.
+                val sx = (cx + c * dx + s * dy - 0.5).let { kotlin.math.round(it).toInt() }.coerceIn(0, width - 1)
+                val sy = (cy - s * dx + c * dy - 0.5).let { kotlin.math.round(it).toInt() }.coerceIn(0, height - 1)
+                out[y * width + x] = pixels[sy * width + sx]
+            }
+        }
+        return RgbImage(width, height, out)
+    }
+
     fun lumaArray(): DoubleArray = DoubleArray(width * height) { i ->
         val p = pixels[i]
         0.299 * ((p shr 16) and 0xFF) + 0.587 * ((p shr 8) and 0xFF) + 0.114 * (p and 0xFF)

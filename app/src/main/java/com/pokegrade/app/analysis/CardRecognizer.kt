@@ -29,8 +29,15 @@ class CardRecognizer(private val context: Context) {
     private var pokemonLoaded = false
     private var magicLoaded = false
 
-    val hasPokemonIndex: Boolean
-        get() = runCatching { context.assets.open(POKEMON_ASSET).close(); true }.getOrDefault(false)
+    /**
+     * The bundled Pokémon index's asset name. The build unpacks `.gz` assets and
+     * drops the extension, so look for both names.
+     */
+    private val pokemonAsset: String? by lazy {
+        POKEMON_ASSETS.firstOrNull { name -> runCatching { context.assets.open(name).close(); true }.getOrDefault(false) }
+    }
+
+    val hasPokemonIndex: Boolean get() = pokemonAsset != null
 
     val magicFile: File get() = File(context.filesDir, MAGIC_FILE)
 
@@ -52,7 +59,7 @@ class CardRecognizer(private val context: Context) {
     private fun pokemonIndex(): CardIndex? {
         if (!pokemonLoaded) {
             pokemonLoaded = true
-            pokemon = runCatching { context.assets.open(POKEMON_ASSET).use { CardIndex.read(it) } }
+            pokemon = runCatching { context.assets.open(pokemonAsset!!).use { CardIndex.read(it) } }
                 .onFailure { Log.i(TAG, "No Pokémon picture index bundled") }.getOrNull()
         }
         return pokemon
@@ -167,6 +174,8 @@ class CardRecognizer(private val context: Context) {
         private const val TAG = "CardRecognizer"
         const val MODEL_ASSET = "card_embedder.tflite"
         const val POKEMON_ASSET = "pokemon_index.bin.gz"
+        /** As downloaded by the build, and as Android packs it (unpacked, without ".gz"). */
+        private val POKEMON_ASSETS = listOf(POKEMON_ASSET, POKEMON_ASSET.removeSuffix(".gz"))
         const val MAGIC_FILE = "magic_index.bin.gz"
         const val MAGIC_URL = "https://github.com/Xerexos/Pokemon-grade/releases/download/card-index/magic_index.bin.gz"
     }
