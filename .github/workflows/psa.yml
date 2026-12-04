@@ -1,0 +1,53 @@
+name: PSA cert photos
+
+# Checks the PSA_API_TOKEN secret, or collects PSA's photos of the certs
+# listed in tools/psa/certs.txt (two API calls per cert; the free allowance
+# covers about 50 a day). Collected photos go to the same private cache the
+# training workflow reads.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [check, collect]
+        default: check
+      cert:
+        description: "Cert number to look up (check mode)"
+        default: "10000000"
+
+jobs:
+  psa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pillow
+
+      - name: Check the token
+        if: inputs.mode == 'check'
+        env:
+          PSA_API_TOKEN: ${{ secrets.PSA_API_TOKEN }}
+        run: python3 tools/psa/psa_cert_photos.py --check "${{ inputs.cert }}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore photos from earlier runs
+        if: inputs.mode == 'collect'
+        uses: actions/cache/restore@v4
+        with:
+          path: samples/psa
+          key: psa-photos-${{ github.run_id }}
+          restore-keys: psa-photos-
+
+      - name: Collect PSA photos
+        if: inputs.mode == 'collect'
+        env:
+          PSA_API_TOKEN: ${{ secrets.PSA_API_TOKEN }}
+        run: python3 tools/psa/psa_cert_photos.py --certs tools/psa/certs.txt --out samples/psa | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save photos for the next run
+        if: inputs.mode == 'collect'
+        uses: actions/cache/save@v4
+        with:
+          path: samples/psa
+          key: psa-photos-${{ github.run_id }}
