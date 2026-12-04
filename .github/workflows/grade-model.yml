@@ -1,0 +1,142 @@
+name: Train grading model
+
+# Trains the app's grading model on photos of professionally graded cards,
+# tests it on photos it never saw, and (if it beats the measured grade)
+# publishes it to the "grade-model" release, which APK builds then bundle.
+#
+# Photo sources, used when their secrets are set:
+#   eBay listings of slabs  EBAY_CLIENT_ID, EBAY_CLIENT_SECRET
+#   PokéGrade's shared dataset (slab scans users chose to share)
+#                           FIREBASE_SERVICE_ACCOUNT_JSON (+ optional PSA_API_TOKEN to verify certs)
+# Photos are kept in this repository's private Actions cache so each run adds
+# to the last; they are never published.
+on:
+  workflow_dispatch:
+    inputs:
+      company:
+        description: "Grading company to learn (eBay source)"
+        type: choice
+        options: [PSA, BGS, CGC, TAG, SGC]
+        default: PSA
+      per_grade:
+        description: "eBay photos to collect per grade (adds to earlier runs)"
+        default: "300"
+      epochs:
+        description: "Training epochs"
+        default: "40"
+      publish:
+        description: "Publish the model if it beats the measured grade"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore photos from earlier runs
+        uses: actions/cache/restore@v4
+        with:
+          path: samples/ebay
+          key: grade-photos-${{ inputs.company }}-${{ github.run_id }}
+          restore-keys: grade-photos-${{ inputs.company }}-
+
+      - name: Collect slab photos from eBay
+        env:
+          EBAY_CLIENT_ID: ${{ secrets.EBAY_CLIENT_ID }}
+          EBAY_CLIENT_SECRET: ${{ secrets.EBAY_CLIENT_SECRET }}
+        run: |
+          if [ -z "$EBAY_CLIENT_ID" ] || [ -z "$EBAY_CLIENT_SECRET" ]; then
+            echo "No eBay keys: skipping eBay (photos from earlier runs are still used)."
+            exit 0
+          fi
+          python3 tools/ebay/ebay_graded_scraper.py --company "${{ inputs.company }}" \
+            --grades 1-10 --per-grade "${{ inputs.per_grade }}" --out samples/ebay
+
+      - name: Save photos for the next run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: samples/ebay
+          key: grade-photos-${{ inputs.company }}-${{ github.run_id }}
+
+      - name: Pull the shared dataset
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          PSA_API_TOKEN: ${{ secrets.PSA_API_TOKEN }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "No FIREBASE_SERVICE_ACCOUNT_JSON secret: skipping the shared dataset."
+            exit 0
+          fi
+          pip install -q firebase-admin
+          key="$RUNNER_TEMP/firebase.json"
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$key"
+          export GOOGLE_APPLICATION_CREDENTIALS="$key"
+          # Until PSA approves API access, slab grades can't be checked: use them as read.
+          extra=""; [ -z "$PSA_API_TOKEN" ] && extra="--include-unverified"
+          python3 tools/dataset/pull_dataset.py --out samples --no-writeback $extra
+          rm -f "$key"
+
+      - name: Cut the cards out of the photos
+        run: |
+          dirs=""
+          if [ -f samples/ebay/labels.csv ]; then
+            ./gradlew :tools:run --args="crops $PWD/samples/ebay --out $PWD/samples/crops/ebay"
+            dirs="$dirs samples/crops/ebay"
+          fi
+          if [ -d samples/graded ]; then
+            ./gradlew :tools:run --args="crops $PWD/samples/graded --out $PWD/samples/crops/dataset"
+            dirs="$dirs samples/crops/dataset"
+          fi
+          if [ -z "$dirs" ]; then
+            echo "::error::No photos to train on. Add the eBay secrets or FIREBASE_SERVICE_ACCOUNT_JSON (see the top of this workflow)."
+            exit 1
+          fi
+          echo "CROP_DIRS=$dirs" >> "$GITHUB_ENV"
+
+      - name: Train and test
+        run: |
+          pip install -q "tensorflow-cpu==2.20.0" pillow numpy
+          n=$(cat samples/crops/*/crops.csv | grep -vc '^file,')
+          python3 tools/model/train_grade_model.py $CROP_DIRS --out model --epochs "${{ inputs.epochs }}" \
+            --title "Grading model vs ${{ inputs.company }} grades" --trained-on "$n graded card photos"
+          cat model/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grade-model
+          path: model/
+
+      - name: Publish the model and rebuild the app
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(python3 -c 'import json; print(json.load(open("model/results.json"))["better_than_measured"])')" != "True" ]; then
+            echo "The model doesn't beat the measured grade yet: not publishing." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh release view grade-model >/dev/null 2>&1 || \
+            gh release create grade-model --title "Grading model" --latest=false \
+              --notes "Trained grading model bundled into APK builds. Built by .github/workflows/grade-model.yml."
+          gh release upload grade-model model/grade_model.tflite model/grade_model.json --clobber
+          gh workflow run android.yml --ref "${{ github.ref_name }}"
+          echo "Published. A new APK build has started and will include the model." >> "$GITHUB_STEP_SUMMARY"

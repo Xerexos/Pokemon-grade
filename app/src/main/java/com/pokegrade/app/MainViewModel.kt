@@ -24,6 +24,7 @@ import com.pokegrade.core.catalog.CardBrief
 import com.pokegrade.core.catalog.TcgCard
 import kotlinx.coroutines.launch
 import com.pokegrade.app.analysis.CardRecognizer
+import com.pokegrade.app.analysis.GradeModel
 
 sealed interface Screen {
     data object Consent : Screen
@@ -108,7 +109,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     private val recognizer = CardRecognizer(app)
-    private val analyzer = CardAnalyzer(recognizer = recognizer)
+    private val analyzer = CardAnalyzer(recognizer = recognizer, gradeModel = GradeModel.load(app))
 
     var magicIndex by mutableStateOf<MagicIndexState>(MagicIndexState.NotDownloaded)
         private set

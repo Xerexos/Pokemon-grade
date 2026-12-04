@@ -115,6 +115,8 @@ class CardAnalyzer(
     private val catalog: CardCatalog = GameCatalog(),
     /** Picture recognition; null turns it off. */
     val recognizer: CardRecognizer? = null,
+    /** Trained grading model, blended into the measured grade when bundled. */
+    private val gradeModel: GradeModel? = null,
 ) {
 
     private val grader = CardGrader()
@@ -325,7 +327,8 @@ class CardAnalyzer(
             ),
             2600,
         )
-        return grade to card
+        val refined = gradeModel?.let { m -> withContext(Dispatchers.Default) { m.refine(grade, card) } } ?: grade
+        return refined to card
     }
 
     /**
@@ -337,9 +340,10 @@ class CardAnalyzer(
         val off = a.offsetY
         val area = if (off > 0) crop(working, 0, off, working.width, working.height - off) else working
         val inArea = outline.copy(bounds = outline.bounds.let { CardBounds(it.left, it.top - off, it.right, it.bottom - off) })
-        val front = withContext(Dispatchers.Default) { grader.grade(area.toRgbImage(), inArea) }
-        val b = front.bounds
+        val measured = withContext(Dispatchers.Default) { grader.grade(area.toRgbImage(), inArea) }
+        val b = measured.bounds
         val cardBitmap = crop(area, b.left, b.top, b.width, b.height)
+        val front = gradeModel?.let { m -> withContext(Dispatchers.Default) { m.refine(measured, cardBitmap) } } ?: measured
         val combined = a.back?.grade?.let { CardGrader.combineWithBack(front, it) } ?: front
         val result = finish(cardBitmap, combined, a.text, a.candidates, a.card, a.lookupError, a.back) {}
         val english = a.englishMatch?.let { m ->

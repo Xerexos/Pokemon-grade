@@ -14,7 +14,7 @@ What a new session needs to pick up the work. User-facing docs are in `README.md
 | `core/` | Pure Kotlin/JVM, unit-tested (about 70 tests): grading engine (`grading/CardGrader.kt`), OCR text parser, TCGdex and Scryfall clients, picture index (`catalog/CardIndex.kt`), authenticity and back checks, pricing, PSA client, Claude clients (`ai/`), accuracy metrics (`grading/GradeAccuracy.kt`). |
 | `app/` | Android app: Compose, CameraX, ML Kit OCR and barcodes, MediaPipe image embedder. `analysis/CardAnalyzer.kt` runs the pipeline; `analysis/CardRecognizer.kt` does picture recognition; `ui/` holds the screens. |
 | `tools/` | Developer CLI (`grades`, `backs`), eBay scraper (`ebay/`), picture-index builder (`index/build_card_index.py`), Firebase dataset puller (`dataset/`). |
-| `.github/workflows/` | `android.yml` (tests, APK and AAB, signing); `card-index.yml` (builds picture indexes and publishes the `card-index` release, monthly); `accuracy.yml` (eBay accuracy test, manual). |
+| `.github/workflows/` | `android.yml` (tests, APK and AAB, signing, bundles the published picture index and grading model); `grade-model.yml` (trains the grading model, manual); `card-index.yml` (builds picture indexes and publishes the `card-index` release, monthly); `accuracy.yml` (eBay accuracy test, manual). |
 
 ## Building and testing in a cloud session
 - Android can't be built here (no SDK or Google Maven); CI builds it.
@@ -33,6 +33,7 @@ What a new session needs to pick up the work. User-facing docs are in `README.md
 | Identification | OCR in Latin, Japanese, Chinese and Korean; TCGdex lookup in the card's language. |
 | Magic | Supported via Scryfall. |
 | Picture recognition | Pokémon index bundled (9 MB, 20,724 cards); Magic index is an optional download (21.6 MB). |
+| Trained grading model | Pipeline built: `tools crops` → `tools/model/train_grade_model.py` (MobileNetV3-Small, soft labels over grades 1-10, TFLite) → `grade-model` release → bundled by `android.yml` → `analysis/GradeModel.kt` blends it in (`core/grading/GradeModel.kt`). Workflow **Train grading model**. No model trained yet (no photos). |
 | AI | "Identify with AI" and the AI second opinion, using Claude with the user's API key. |
 | English version | Shown for foreign cards, with its price as a reference. |
 | Prices | TCGplayer and Cardmarket; eBay sold, eBay for sale and PriceCharting links (searched in English). |
@@ -42,7 +43,7 @@ What a new session needs to pick up the work. User-facing docs are in `README.md
 | Shared dataset | Firebase dataset with consent and a privacy policy. |
 
 ## Waiting on the owner
-1. **eBay developer keys.** Approval was pending. The owner adds the `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` repo secrets. Then run **Actions → Grading accuracy test** (PSA, grades 1-10, 40 per grade) and go through the report with the owner.
+1. **eBay developer keys.** The owner's eBay developer registration was **rejected** (4 Dec 2026); they may appeal through eBay's developer contact page. The training workflow also takes the shared Firebase dataset (`FIREBASE_SERVICE_ACCOUNT_JSON` secret). Earlier note: approval was pending. The owner adds the `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` repo secrets. Then run **Actions → Grading accuracy test** (PSA, grades 1-10, 40 per grade) and go through the report with the owner.
    - Expect a weaker result on eBay slab photos (plastic and glare).
    - Next step after that: tune the grader thresholds, or train a model, on that data.
 2. **PSA API access.** The API returns 403 "approved customers" until PSA approves the account (collectors-apis@collectors.com).

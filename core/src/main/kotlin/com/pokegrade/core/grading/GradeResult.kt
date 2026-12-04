@@ -82,6 +82,8 @@ data class GradeResult(
     val gradeHigh: Double? = null,
     /** True once wear on the card's back has been folded in. */
     val includesBack: Boolean = false,
+    /** What the trained grading model said on its own, when it was used. */
+    val modelGrade: Double? = null,
 ) {
     /** "8–9", or just "9" when the range is a single grade. */
     fun rangeLabel(): String? {

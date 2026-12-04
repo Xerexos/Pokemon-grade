@@ -134,6 +134,28 @@ The report shows:
 
 Only the numbers are kept, not the photos. The photos are of slabbed cards taken through plastic, so this is a harder test than a phone photo of a raw card.
 
+### Trained grading model (GitHub)
+
+Besides measuring centering, corners, edges and surface, the app can blend in
+a small image model trained on photos of cards with known professional grades.
+
+1. Add at least one photo source as repository secrets:
+   - `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` (eBay slab listings), and/or
+   - `FIREBASE_SERVICE_ACCOUNT_JSON` (slab scans shared from the app; add
+     `PSA_API_TOKEN` to verify their cert numbers).
+2. Run **Actions → Train grading model**. It cuts each card out with the app's
+   own outline finder (the slab label, which prints the grade, is never in a
+   training image), trains on 70% of the photos, tunes on 15%, and reports on
+   the last 15%, which the model never saw: measured grade vs model vs blend.
+3. If the blend beats the measured grade, the model is published to the
+   `grade-model` release and a new APK build starts with it bundled. The
+   result screen then shows "Trained grading model: 8.4" among the notes.
+
+Photos are kept in the repository's private Actions cache, so each run adds to
+the last; they are never published. Locally:
+`./gradlew :tools:run --args="crops samples/ebay --out samples/crops/ebay"`, then
+`python tools/model/train_grade_model.py samples/crops/ebay --out build/grade-model`.
+
 ### eBay scraper
 
 `tools/ebay/ebay_graded_scraper.py` collects listing photos of PSA/BGS/CGC-graded Pokémon cards through eBay's official Browse API. The grade comes from the listing title. It only uses the Python standard library.

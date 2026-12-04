@@ -19,6 +19,7 @@ import kotlin.random.Random
  *
  *   ./gradlew :tools:run --args="backs  samples/backs   [--write-model]"
  *   ./gradlew :tools:run --args="grades samples/ebay [--report r.md] [--csv r.csv] [--raw] [--title T]"
+ *   ./gradlew :tools:run --args="crops  samples/ebay --out samples/crops [--raw]"
  *
  * backs:  expects <dir>/real/ and <dir>/fake/ — prints how well each feature
  *         separates them, trains a logistic-regression model, reports held-out
@@ -31,7 +32,8 @@ fun main(args: Array<String>) {
     when (args.getOrNull(0)) {
         "backs" -> backs(File(args.getOrElse(1) { "samples/backs" }), args.contains("--write-model"))
         "grades" -> grades(File(args.getOrElse(1) { "samples/graded" }), args)
-        else -> println("usage: backs <dir> [--write-model] | grades <dir>")
+        "crops" -> crops(File(args.getOrElse(1) { "samples/ebay" }), args)
+        else -> println("usage: backs <dir> [--write-model] | grades <dir> | crops <dir> --out <dir>")
     }
 }
 
@@ -112,23 +114,26 @@ private fun variance(v: List<Double>): Double {
 
 // ----------------------------------------------------------------- grades
 
-private fun grades(dir: File, args: Array<String>) {
-    fun opt(name: String) = args.indexOf(name).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
-    val labelled: List<Pair<File, Double>> = run {
-        val csv = File(dir, "labels.csv")
-        if (csv.exists()) {
-            csv.readLines().drop(1).mapNotNull { line ->
-                val cols = line.split(',')
-                val g = cols.getOrNull(1)?.trim()?.toDoubleOrNull() ?: return@mapNotNull null
-                File(dir, cols[0].trim()).takeIf { it.exists() }?.let { it to g }
-            }
-        } else {
-            dir.listFiles().orEmpty().filter { it.isDirectory }.flatMap { sub ->
-                val g = sub.name.removePrefix("psa").substringAfterLast('-').toDoubleOrNull() ?: return@flatMap emptyList()
-                images(sub).map { it to g }
-            }
+/** Photos with their real grade, from <dir>/labels.csv or <dir>/<grade>/ folders. */
+private fun labelledPhotos(dir: File): List<Pair<File, Double>> {
+    val csv = File(dir, "labels.csv")
+    return if (csv.exists()) {
+        csv.readLines().drop(1).mapNotNull { line ->
+            val cols = line.split(',')
+            val g = cols.getOrNull(1)?.trim()?.toDoubleOrNull() ?: return@mapNotNull null
+            File(dir, cols[0].trim()).takeIf { it.exists() }?.let { it to g }
+        }
+    } else {
+        dir.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }.flatMap { sub ->
+            val g = sub.name.removePrefix("psa").substringAfterLast('-').toDoubleOrNull() ?: return@flatMap emptyList()
+            images(sub).map { it to g }
         }
     }
+}
+
+private fun grades(dir: File, args: Array<String>) {
+    fun opt(name: String) = args.indexOf(name).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
+    val labelled = labelledPhotos(dir)
     if (labelled.isEmpty()) { println("No labelled images found in $dir (use <grade>/ folders or labels.csv)."); return }
 
     val slabs = !args.contains("--raw")
@@ -165,14 +170,76 @@ private fun grades(dir: File, args: Array<String>) {
  * whole photo, then with the top cut away in steps (where the label usually
  * is), and keep the first measurement that finds a clean card outline.
  */
-private fun gradeSlabPhoto(img: RgbImage): GradeResult {
-    var first: GradeResult? = null
+private fun gradeSlabPhoto(img: RgbImage): GradeResult = gradeSlabArea(img).second
+
+/** Like [gradeSlabPhoto], also returning the part of the photo the bounds refer to. */
+private fun gradeSlabArea(img: RgbImage): Pair<RgbImage, GradeResult> {
+    var first: Pair<RgbImage, GradeResult>? = null
     for (cut in listOf(0.0, 0.12, 0.2, 0.28)) {
         val top = (img.height * cut).toInt()
         val area = if (top == 0) img else img.crop(0, top, img.width, img.height)
         val r = CardGrader().grade(area)
-        if (first == null) first = r
-        if (r.reliable) return r
+        if (first == null) first = area to r
+        if (r.reliable) return area to r
     }
     return first!!
+}
+
+// ----------------------------------------------------------------- crops
+
+/** Card shape (63 x 88 mm), width / height. */
+private const val CARD_ASPECT = 63.0 / 88.0
+
+/**
+ * Cuts the card out of each labelled photo with the app's own outline finder,
+ * for training the grading model. Only photos with a clean outline and a
+ * card-shaped crop are kept, so the slab label (which prints the grade) never
+ * ends up in a training image.
+ *
+ *   crops <dir with labels.csv or <grade>/ folders> --out <dir> [--raw] [--size 560]
+ *
+ * Writes <out>/cards/<n>.jpg and <out>/crops.csv with the real grade and the
+ * measured grade, so the trainer can compare against and blend with it.
+ */
+private fun crops(dir: File, args: Array<String>) {
+    fun opt(name: String) = args.indexOf(name).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
+    val out = File(opt("--out") ?: "samples/crops")
+    val height = opt("--size")?.toIntOrNull() ?: 560
+    val width = (height * CARD_ASPECT).toInt()
+    val slabs = !args.contains("--raw")
+    val labelled = labelledPhotos(dir)
+    if (labelled.isEmpty()) { println("No labelled images found in $dir."); return }
+    File(out, "cards").mkdirs()
+    var kept = 0
+    val skipped = mutableMapOf<String, Int>()
+    File(out, "crops.csv").printWriter().use { w ->
+        w.println("file,grade,source,measured,measured_low,measured_high,centering,corners,edges,surface")
+        labelled.forEachIndexed { i, (f, truth) ->
+            if (i % 100 == 0) println("  $i/${labelled.size}…")
+            val img = load(f) ?: run { skipped.merge("unreadable", 1, Int::plus); return@forEachIndexed }
+            val (area, r) = runCatching { if (slabs) gradeSlabArea(img) else img to CardGrader().grade(img) }
+                .getOrElse { skipped.merge("grader error", 1, Int::plus); return@forEachIndexed }
+            val b = r.bounds
+            val aspect = b.width.toDouble() / b.height.coerceAtLeast(1)
+            when {
+                !r.reliable -> { skipped.merge("no clean outline", 1, Int::plus); return@forEachIndexed }
+                abs(aspect / CARD_ASPECT - 1) > 0.08 -> { skipped.merge("not card-shaped", 1, Int::plus); return@forEachIndexed }
+                b.height < 200 -> { skipped.merge("card too small", 1, Int::plus); return@forEachIndexed }
+            }
+            val card = area.crop(b.left, b.top, b.right, b.bottom).resize(width, height)
+            val name = "cards/%05d.jpg".format(kept++)
+            save(card, File(out, name))
+            val s = r.subGrades
+            w.println(listOf(name, truth, f.relativeTo(dir).path.replace(',', '_'), r.overall,
+                r.gradeLow ?: r.overall, r.gradeHigh ?: r.overall, s.centering, s.corners, s.edges, s.surface).joinToString(","))
+        }
+    }
+    println("Kept $kept of ${labelled.size} photos in $out" +
+        if (skipped.isEmpty()) "" else " (skipped: " + skipped.entries.joinToString { "${it.value} ${it.key}" } + ")")
+}
+
+private fun save(img: RgbImage, f: File) {
+    val bi = java.awt.image.BufferedImage(img.width, img.height, java.awt.image.BufferedImage.TYPE_INT_RGB)
+    bi.setRGB(0, 0, img.width, img.height, img.pixels, 0, img.width)
+    ImageIO.write(bi, "jpg", f)
 }

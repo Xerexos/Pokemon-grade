@@ -14,3 +14,6 @@ app/google-services.json
 serviceAccount*.json
 # Built by the card-index workflow and downloaded at build time.
 app/src/main/assets/pokemon_index.bin.gz
+# Built by the grade-model workflow and downloaded at build time.
+app/src/main/assets/grade_model.tflite
+app/src/main/assets/grade_model.json

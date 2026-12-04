@@ -760,8 +760,10 @@ class CardGrader(private val config: Config = Config()) {
                 edges = round1(min(f.edges, b.edges + 0.5)),
                 surface = round1(min(f.surface, b.surface + 0.5)),
             )
-            val overall = overallFrom(sub)
-            val shift = overall - front.overall
+            // Shift by what the back changes, so a grade blended with the
+            // trained model (not just the measurements) keeps that blend.
+            val shift = overallFrom(sub) - overallFrom(f)
+            val overall = (front.overall + shift).coerceIn(1.0, 10.0)
             val notes = front.notes.toMutableList()
             notes += "Back: corners ${b.corners}, edges ${b.edges}, surface ${b.surface}."
             if (shift < 0) notes += "Wear on the back lowers the grade by ${-shift}."

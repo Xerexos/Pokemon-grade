@@ -66,6 +66,17 @@ jobs:
             echo "No picture index published yet: building without picture recognition"
           fi
 
+      - name: Add the trained grading model (if published)
+        run: |
+          base="https://github.com/${{ github.repository }}/releases/download/grade-model"
+          if curl -fsSL --retry 3 -o app/src/main/assets/grade_model.tflite "$base/grade_model.tflite" &&
+             curl -fsSL --retry 3 -o app/src/main/assets/grade_model.json "$base/grade_model.json"; then
+            cat app/src/main/assets/grade_model.json
+          else
+            rm -f app/src/main/assets/grade_model.tflite app/src/main/assets/grade_model.json
+            echo "No grading model published yet: the app grades from measurements only"
+          fi
+
       - name: Build APK and Play bundle
         env:
           UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
