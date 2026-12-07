@@ -68,36 +68,112 @@ data class PsaCert(
 class PsaQuotaException(message: String) : RuntimeException(message)
 
 /**
- * PSA public API (https://www.psacard.com/publicapi). Needs a free access token;
- * the free tier allows 25 calls a day.
+ * PSA cert lookups. Uses PSA's current Cert API (api.collectors.com, a key from
+ * developer.collectors.com sent as `x-api-key`), which returns the cert and its
+ * population in one call. Tokens from the older psacard.com public API still
+ * work through the old address while PSA keeps it running. The free tier
+ * allows 25 calls a day.
  */
-class PsaClient(private val token: String, private val base: String = "https://api.psacard.com/publicapi") {
+class PsaClient(
+    private val key: String,
+    private val base: String = "https://api.psacard.com/publicapi",
+    private val v1Base: String = "https://api.collectors.com",
+) {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun cert(number: String, withPopulation: Boolean = true): PsaCert {
-        val body = call("/cert/GetByCertNumber/${number.filter { it.isLetterOrDigit() }}") ?: return PsaCert(number, found = false)
+        val n = number.filter { it.isLetterOrDigit() }
+        // The new API first; a key it doesn't know may be an old-API token.
+        try {
+            val sections = if (withPopulation) "?sections=pop" else ""
+            val body = callV1("/v1/developer/certificate/$n$sections") ?: return PsaCert(n, found = false)
+            return parseCertV1(n, json.parseToJsonElement(body))
+        } catch (e: KeyRejected) {
+            // fall through to the old API
+        }
+        val body = call("/cert/GetByCertNumber/$n") ?: return PsaCert(number, found = false)
         val cert = parseCert(number, json.parseToJsonElement(body))
         if (!withPopulation || cert.specId == null) return cert
         val pop = runCatching { call("/pop/GetPSASpecPopulation/${cert.specId}") }.getOrNull() ?: return cert
         return runCatching { withPopulation(cert, json.parseToJsonElement(pop)) }.getOrDefault(cert)
     }
 
-    private fun call(path: String): String? = try {
-        Http.get(base + path, mapOf("Authorization" to "bearer $token"), attempts = 2)
+    private class KeyRejected : RuntimeException()
+
+    private fun callV1(path: String): String? = try {
+        Http.get(v1Base + path, mapOf("x-api-key" to key, "Accept" to "application/json"), attempts = 2)
     } catch (e: TcgApiException) {
         val m = e.message.orEmpty()
         when {
-            "429" in m || "quota" in m.lowercase() -> throw PsaQuotaException("PSA's daily limit (25 calls, about 12 slab lookups) is used up. Try again tomorrow.")
+            "429" in m || "quota" in m.lowercase() -> throw PsaQuotaException(QUOTA)
+            "HTTP 401" in m || "HTTP 403" in m -> throw KeyRejected()
+            "HTTP 404" in m || "HTTP 400" in m -> null
+            else -> throw e
+        }
+    }
+
+    private fun call(path: String): String? = try {
+        Http.get(base + path, mapOf("Authorization" to "bearer $key"), attempts = 2)
+    } catch (e: TcgApiException) {
+        val m = e.message.orEmpty()
+        when {
+            "429" in m || "quota" in m.lowercase() -> throw PsaQuotaException(QUOTA)
             "approved customers" in m.lowercase() -> throw PsaQuotaException(
                 "PSA hasn't approved this account for API access yet. Ask PSA to enable it (collectors-apis@collectors.com).",
             )
-            "401" in m || "403" in m -> throw PsaQuotaException("PSA rejected the access token. Check it in Settings.")
+            "401" in m || "403" in m || "HTTP 500" in m -> throw PsaQuotaException(
+                "PSA didn't accept the key. Get an API key at developer.collectors.com and enter it in Settings.",
+            )
             "404" in m || "400" in m -> null
             else -> throw e
         }
     }
 
     companion object {
+        private const val QUOTA = "PSA's daily limit (25 lookups on the free plan) is used up. Try again tomorrow."
+
+        /**
+         * A response from the current Cert API (/v1/developer/certificate/{cert}):
+         * grade, card details and, with sections=pop, the population by grade.
+         */
+        fun parseCertV1(number: String, e: JsonElement): PsaCert {
+            val o = e as? JsonObject ?: return PsaCert(number, found = false)
+            fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != "null" }
+            fun JsonObject.n(k: String) = (this[k] as? JsonPrimitive)?.doubleOrNull
+            fun JsonObject.obj(k: String) = this[k] as? JsonObject
+            if (o.s("number") == null && o.obj("specDetails") == null) return PsaCert(number, found = false)
+            val spec = o.obj("specDetails")
+            val category = spec?.obj("categoryDetails")
+            val subject = (spec?.get("subjectDetails") as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { (it as? JsonObject)?.s("name") }?.joinToString(" / ")?.takeIf { it.isNotBlank() }
+            val grade = o.n("gradeValue")?.takeIf { it in 1.0..10.0 }
+            val gradeText = listOfNotNull(o.s("gradeShortDescription"), grade?.let(GraderScales::fmt)).joinToString(" ")
+                .ifBlank { o.s("gradeLongDescription") ?: "" }.takeIf { it.isNotBlank() }
+            val pop = o.obj("populationDetails")
+            val byGrade = pop?.entries?.mapNotNull { (k, v) ->
+                val m = Regex("""^grade(\d{1,2})(_5)?$""").find(k) ?: return@mapNotNull null
+                val label = m.groupValues[1] + if (m.groupValues[2].isNotEmpty()) ".5" else ""
+                (v as? JsonPrimitive)?.doubleOrNull?.toInt()?.let { label to it }
+            }?.sortedByDescending { it.first.toDouble() }?.toMap().orEmpty()
+            val atGrade = grade?.let { byGrade[GraderScales.fmt(it)] }
+            val higher = grade?.let { g -> byGrade.filterKeys { it.toDouble() > g }.values.sum() }
+            return PsaCert(
+                cert = o.s("number") ?: number,
+                found = true,
+                grade = grade,
+                cardGrade = gradeText,
+                year = category?.s("yearIssued"),
+                brand = category?.s("setName") ?: category?.s("publisher"),
+                subject = subject,
+                cardNumber = spec?.s("itemNumber"),
+                specId = spec?.n("id")?.toLong(),
+                population = atGrade,
+                populationHigher = if (byGrade.isEmpty()) null else higher,
+                popByGrade = byGrade,
+                popTotal = pop?.n("sumTotal")?.toInt(),
+            )
+        }
+
         /** "GEM MT 10" -> 10.0, "NM-MT 8" -> 8.0, "AUTHENTIC" -> null. */
         fun gradeNumber(cardGrade: String?): Double? =
             cardGrade?.let { Regex("""(\d{1,2}(?:\.5)?)\s*$""").find(it.trim())?.groupValues?.get(1)?.toDoubleOrNull() }

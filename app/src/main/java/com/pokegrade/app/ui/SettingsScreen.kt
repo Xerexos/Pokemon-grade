@@ -63,13 +63,14 @@ fun SettingsScreen(vm: MainViewModel) {
 
         Text("PSA cert lookups (optional)", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Paste a PSA public API access token (psacard.com/publicapi) to verify PSA slabs and see population counts. " +
-                "The free tier allows 25 calls a day (a slab lookup with population data uses 2); results are cached on the phone.",
+            "Paste a PSA Cert API key (developer.collectors.com) to verify PSA slabs and see population counts. " +
+                "Older psacard.com access tokens also work while PSA keeps that service. " +
+                "The free tier allows 25 lookups a day; results are cached on the phone.",
             style = MaterialTheme.typography.bodySmall,
         )
         OutlinedTextField(
             psaToken, { psaToken = it },
-            label = { Text("PSA access token") },
+            label = { Text("PSA API key") },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),

@@ -2,13 +2,14 @@
 """
 PSA's own photos of certified cards, through the official PSA Public API.
 
-    export PSA_API_TOKEN=...
-    python3 tools/psa/psa_cert_photos.py --check 12345678       # does the token work? what comes back?
+    export PSA_API_KEY=...   # from developer.collectors.com (an old psacard.com token in PSA_API_TOKEN also works)
+    python3 tools/psa/psa_cert_photos.py --check 12345678       # does the key work? what comes back?
     python3 tools/psa/psa_cert_photos.py --certs certs.txt --out samples/psa
 
 --certs takes a file with one PSA cert number per line (anything after the
-number is ignored). Each cert costs two API calls (cert details, then
-images), so the free daily allowance (25 calls) covers about 12 certs; the script stops
+number is ignored). With PSA's current Cert API each cert costs one call
+(details and photos together), so the free 25 calls a day cover 25 certs
+(about 12 with an old-API token, which needs two calls); the script stops
 cleanly when PSA says the quota is used up and skips certs it already has on
 the next run.
 
@@ -21,14 +22,16 @@ from __future__ import annotations
 import argparse
 import csv
 import io
-import os
+import json
 import re
 import sys
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "dataset"))
-from pull_dataset import PsaQuotaExceeded, find_image_urls, grade_folder, psa_get, verify_cert  # noqa: E402
+from pull_dataset import (  # noqa: E402
+    PsaQuotaExceeded, _KeyRejected, grade_folder, parse_v1, psa_get_v1, psa_key, verify_cert,
+)
 
 
 def fetch(url: str) -> bytes | None:
@@ -53,23 +56,43 @@ def size_of(data: bytes) -> str:
 def check(cert: str, token: str) -> None:
     print(f"Looking up cert {cert}…")
     try:
-        info = verify_cert(cert, token, {})
+        data = psa_get_v1(cert, token, "pop,imaging,real")
+        api = "new Cert API (api.collectors.com)"
     except PsaQuotaExceeded as e:
-        sys.exit(f"Token works, but today's quota is used up: {e}")
-    except Exception as e:  # noqa: BLE001
-        sys.exit(f"Cert lookup failed: {e}\n(HTTP 401/403 means the token isn't accepted.)")
-    print("Token accepted.")
-    if not info["found"]:
-        print("PSA has no cert with that number (the token still works). Try a real cert number.")
+        sys.exit(f"Key accepted, but today's quota is used up: {e}")
+    except _KeyRejected as e:
+        print(f"The new Cert API doesn't accept this key ({e}). Trying the old public API…")
+        try:
+            info = verify_cert(cert, token, {}, images=True)
+        except PsaQuotaExceeded as e2:
+            sys.exit(f"Old API: token accepted, but today's quota is used up: {e2}")
+        except Exception as e2:  # noqa: BLE001
+            sys.exit(f"Old API also refused: {e2}\nGet a key at developer.collectors.com.")
+        print("Old-API token accepted (get a new key at developer.collectors.com before PSA retires it).")
+        report(info)
+        return
+    print(f"Key accepted by the {api}.")
+    if data is None:
+        print("PSA has no cert with that number (the key still works). Try a real cert number.")
+        return
+    print("  sections returned:", ", ".join(sorted(data.keys())))
+    imaging = data.get("imaging")
+    # The spec doesn't describe the imaging section yet: show its shape.
+    print("  imaging section:", json.dumps(imaging, indent=1)[:1500] if imaging is not None else "none")
+    report(parse_v1(data))
+
+
+def report(info: dict) -> None:
+    if not info.get("found"):
+        print("PSA has no cert with that number (the key still works).")
         return
     print(f"  {info.get('year')} {info.get('brand')} {info.get('subject')} #{info.get('cardNumber')}"
           f" | {info.get('category')} | grade: {info.get('cardGrade')}")
-    imgs = psa_get(f"/cert/GetImagesByCertNumber/{cert}", token)
-    urls = find_image_urls(imgs)
-    print(f"  images: {len(urls)}")
-    for url, side in urls:
-        data = fetch(url)
-        print(f"    {side or 'unknown side'}: {size_of(data) if data else 'download failed'}")
+    imgs = info.get("images") or []
+    print(f"  images: {len(imgs)}")
+    for img in imgs:
+        data = fetch(img["url"])
+        print(f"    {img['side'] or 'unknown side'}: {size_of(data) if data else 'download failed'}")
 
 
 def collect(certs: list[str], token: str, out: Path) -> None:
@@ -83,14 +106,14 @@ def collect(certs: list[str], token: str, out: Path) -> None:
     print(f"{len(certs)} certs, {len(done)} already collected, {len(todo)} to fetch")
     try:
         for cert in todo:
-            info = verify_cert(cert, token, {})
+            info = verify_cert(cert, token, {}, images=True)
             row = {"cert": cert, "grade": "", "card_grade": info.get("cardGrade") or "",
                    "category": info.get("category") or "", "subject": info.get("subject") or "",
                    "year": info.get("year") or ""}
             if info["found"] and info.get("grade"):
                 row["grade"] = f"{info['grade']:g}"
-                urls = find_image_urls(psa_get(f"/cert/GetImagesByCertNumber/{cert}", token))
-                for url, side in urls:
+                for img in info.get("images") or []:
+                    url, side = img["url"], img["side"]
                     data = fetch(url)
                     if not data or len(data) < 5000:
                         continue
@@ -119,9 +142,9 @@ def main() -> None:
     ap.add_argument("--certs", help="file with one cert number per line")
     ap.add_argument("--out", default="samples/psa")
     a = ap.parse_args()
-    token = os.environ.get("PSA_API_TOKEN")
+    token = psa_key()
     if not token:
-        sys.exit("Set PSA_API_TOKEN.")
+        sys.exit("Set PSA_API_KEY (from developer.collectors.com).")
     if a.check:
         check(a.check, token)
     elif a.certs:

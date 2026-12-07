@@ -8,11 +8,12 @@ Setup (once):
   Firebase console -> Project settings -> Service accounts -> "Generate new private key".
   Save it somewhere OUTSIDE the repo, then:
     export GOOGLE_APPLICATION_CREDENTIALS=/path/to/serviceAccount.json
-    export PSA_API_TOKEN=...        # from https://www.psacard.com/publicapi (free: 25 calls/day)
+    export PSA_API_KEY=...          # from https://developer.collectors.com (free: 25 calls/day)
+                                    # (PSA_API_TOKEN, an old psacard.com token, also works while PSA keeps that API)
 
 Run:
   python3 tools/dataset/pull_dataset.py               # pull + verify, write samples/
-  python3 tools/dataset/pull_dataset.py --psa-images  # also download PSA's own slab scans (1 extra call per cert)
+  python3 tools/dataset/pull_dataset.py --psa-images  # also download PSA's own photos of each verified slab
 
 Then:
   ./gradlew :tools:run --args="grades $PWD/samples/graded"
@@ -54,6 +55,59 @@ class PsaQuotaExceeded(Exception):
     pass
 
 
+PSA_V1 = "https://api.collectors.com/v1/developer/certificate"
+
+
+class _KeyRejected(Exception):
+    pass
+
+
+def psa_key() -> str | None:
+    """The PSA key from the environment: a Cert API key, or an old public-API token."""
+    return os.environ.get("PSA_API_KEY") or os.environ.get("PSA_API_TOKEN")
+
+
+def psa_get_v1(cert: str, key: str, sections: str) -> dict | None:
+    """PSA's current Cert API: one call returns the cert and the requested sections."""
+    url = f"{PSA_V1}/{cert}" + (f"?sections={sections}" if sections else "")
+    req = urllib.request.Request(url, headers={"x-api-key": key, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        body = e.read().decode(errors="replace")
+        if e.code == 429 or "quota" in body.lower():
+            raise PsaQuotaExceeded(body[:200])
+        if e.code in (401, 403):
+            raise _KeyRejected(body[:200])
+        if e.code in (400, 404):
+            return None
+        raise
+
+
+def parse_v1(data: dict | None) -> dict:
+    if not isinstance(data, dict) or not (data.get("number") or data.get("specDetails")):
+        return {"found": False}
+    spec = data.get("specDetails") or {}
+    cat = spec.get("categoryDetails") or {}
+    grade = data.get("gradeValue")
+    grade = float(grade) if isinstance(grade, (int, float)) and 1 <= grade <= 10 else None
+    short = data.get("gradeShortDescription") or ""
+    return {
+        "found": True,
+        "grade": grade,
+        "cardGrade": f"{short} {grade:g}".strip() if grade is not None else (data.get("gradeLongDescription") or short),
+        "gradeDescription": data.get("gradeLongDescription"),
+        "subject": " / ".join(s.get("name", "") for s in spec.get("subjectDetails") or [] if s.get("name")),
+        "year": cat.get("yearIssued"),
+        "brand": cat.get("setName") or cat.get("publisher"),
+        "cardNumber": spec.get("itemNumber"),
+        "variety": None,
+        "category": cat.get("sport"),
+        "images": [{"url": u, "side": side} for u, side in find_image_urls(data.get("imaging") or {})],
+    }
+
+
 def psa_get(path: str, token: str) -> dict | list | None:
     req = urllib.request.Request(f"{PSA_BASE}{path}", headers={
         "Authorization": f"bearer {token}",
@@ -82,27 +136,39 @@ def parse_psa_grade(card_grade: str | None) -> float | None:
     return g if 1 <= g <= 10 else None
 
 
-def verify_cert(cert: str, token: str, cache: dict) -> dict:
-    """Returns {"found": bool, "grade": float|None, "subject": ..., ...}; cached by cert."""
-    if cert in cache:
-        return cache[cert]
-    data = psa_get(f"/cert/GetByCertNumber/{cert}", token)
-    psa = (data or {}).get("PSACert") if isinstance(data, dict) else None
-    if not psa:
-        result = {"found": False}
-    else:
-        result = {
-            "found": True,
-            "grade": parse_psa_grade(psa.get("CardGrade")),
-            "cardGrade": psa.get("CardGrade"),
-            "gradeDescription": psa.get("GradeDescription"),
-            "subject": psa.get("Subject"),
-            "year": psa.get("Year"),
-            "brand": psa.get("Brand"),
-            "cardNumber": psa.get("CardNumber"),
-            "variety": psa.get("Variety"),
-            "category": psa.get("Category"),
-        }
+def verify_cert(cert: str, token: str, cache: dict, images: bool = False) -> dict:
+    """Returns {"found": bool, "grade": float|None, "subject": ..., "images": [...]}; cached by cert.
+
+    Tries PSA's current Cert API first (one call, images included when asked);
+    falls back to the old public API when the key is an old token."""
+    cached = cache.get(cert)
+    if cached and (not images or cached.get("images") is not None or not cached.get("found")):
+        return cached
+    try:
+        result = parse_v1(psa_get_v1(cert, token, "imaging" if images else ""))
+        if not images:
+            result.pop("images", None)
+    except _KeyRejected:
+        data = psa_get(f"/cert/GetByCertNumber/{cert}", token)
+        psa = (data or {}).get("PSACert") if isinstance(data, dict) else None
+        if not psa:
+            result = {"found": False}
+        else:
+            result = {
+                "found": True,
+                "grade": parse_psa_grade(psa.get("CardGrade")),
+                "cardGrade": psa.get("CardGrade"),
+                "gradeDescription": psa.get("GradeDescription"),
+                "subject": psa.get("Subject"),
+                "year": psa.get("Year"),
+                "brand": psa.get("Brand"),
+                "cardNumber": psa.get("CardNumber"),
+                "variety": psa.get("Variety"),
+                "category": psa.get("Category"),
+            }
+            if images:
+                imgs = psa_get(f"/cert/GetImagesByCertNumber/{cert}", token)
+                result["images"] = [{"url": u, "side": side} for u, side in find_image_urls(imgs)]
     cache[cert] = result
     return result
 
@@ -117,11 +183,16 @@ def find_image_urls(obj, hint: str = "") -> list[tuple[str, str]]:
             if isinstance(v, bool) and "front" in k.lower():
                 side = "front" if v else "back"
         for k, v in obj.items():
-            if isinstance(v, str) and v.startswith("http") and re.search(r"\.(jpe?g|png|webp)(\?|$)", v, re.I):
+            # Image links: a picture file extension, or (signed CDN links often have
+            # none) a key that names an image or URL.
+            if isinstance(v, str) and v.startswith("http") and (
+                    re.search(r"\.(jpe?g|png|webp)(\?|$)", v, re.I) or re.search(r"image|url|uri", k, re.I)):
                 s = side or ("front" if "front" in k.lower() else "back" if "back" in k.lower() else "")
                 out.append((v, s))
             elif isinstance(v, (dict, list)):
-                out += find_image_urls(v, side)
+                # {"front": {...}, "back": {...}}: the key names the side.
+                kl = k.lower()
+                out += find_image_urls(v, "front" if "front" in kl else "back" if ("back" in kl or "reverse" in kl) else side)
     elif isinstance(obj, list):
         for v in obj:
             out += find_image_urls(v, hint)
@@ -165,9 +236,9 @@ def main() -> None:
         sys.exit("pip install firebase-admin")
     if not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
         sys.exit("Set GOOGLE_APPLICATION_CREDENTIALS to your Firebase service-account key (see top of file).")
-    token = os.environ.get("PSA_API_TOKEN")
+    token = psa_key()
     if not token:
-        print("PSA_API_TOKEN not set: PSA certs won't be verified.")
+        print("PSA_API_KEY not set: PSA certs won't be verified.")
 
     firebase_admin.initialize_app()
     db = firestore.client()
@@ -210,7 +281,7 @@ def main() -> None:
             cert = (label.get("certNumber") or "").strip()
             if ltype == "GRADED_SLAB" and label.get("company") == "PSA" and cert and token and not quota_hit:
                 try:
-                    verification = verify_cert(cert, token, cache)
+                    verification = verify_cert(cert, token, cache, images=args.psa_images)
                 except PsaQuotaExceeded as e:
                     print(f"PSA daily quota reached ({e}). Re-run tomorrow to verify the rest.")
                     quota_hit = True
@@ -227,15 +298,11 @@ def main() -> None:
                         final_grade = verification["grade"]
                     if not args.no_writeback:
                         doc.reference.update({"label.verified": verified, "label.psa": verification, "label.verifiedGrade": final_grade})
-                    if args.psa_images and verification.get("found") and not quota_hit:
-                        try:
-                            imgs = psa_get(f"/cert/GetImagesByCertNumber/{cert}", token)
-                            for i, (url, side) in enumerate(find_image_urls(imgs)):
-                                d = out / "psa_images"
-                                d.mkdir(parents=True, exist_ok=True)
-                                download(url, d / f"{cert}_{side or i}.jpg")
-                        except PsaQuotaExceeded:
-                            quota_hit = True
+                    if args.psa_images and verification.get("found"):
+                        for i, img in enumerate(verification.get("images") or []):
+                            d = out / "psa_images"
+                            d.mkdir(parents=True, exist_ok=True)
+                            download(img["url"], d / f"{cert}_{img['side'] or i}.jpg")
 
             # Lay out for the tools.
             front, back = local.get("front"), local.get("back")

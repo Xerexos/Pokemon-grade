@@ -1,8 +1,8 @@
 name: PSA cert photos
 
-# Checks the PSA_API_TOKEN secret, or collects PSA's photos of the certs
-# listed in tools/psa/certs.txt (two API calls per cert; the free allowance
-# covers about 12 a day). Collected photos go to the same private cache the
+# Checks the PSA_API_KEY secret (a key from developer.collectors.com), or
+# collects PSA's photos of the certs listed in tools/psa/certs.txt (one call
+# per cert; the free allowance is 25 calls a day). Collected photos go to the same private cache the
 # training workflow reads.
 on:
   workflow_dispatch:
@@ -28,6 +28,7 @@ jobs:
       - name: Check the token
         if: inputs.mode == 'check'
         env:
+          PSA_API_KEY: ${{ secrets.PSA_API_KEY }}
           PSA_API_TOKEN: ${{ secrets.PSA_API_TOKEN }}
         run: python3 tools/psa/psa_cert_photos.py --check "${{ inputs.cert }}" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -42,6 +43,7 @@ jobs:
       - name: Collect PSA photos
         if: inputs.mode == 'collect'
         env:
+          PSA_API_KEY: ${{ secrets.PSA_API_KEY }}
           PSA_API_TOKEN: ${{ secrets.PSA_API_TOKEN }}
         run: python3 tools/psa/psa_cert_photos.py --certs tools/psa/certs.txt --out samples/psa | tee -a "$GITHUB_STEP_SUMMARY"
 

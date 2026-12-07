@@ -48,4 +48,28 @@ class PsaClientTest {
         assertEquals(8.0, PsaClient.gradeNumber("NM-MT 8"))
         assertNull(PsaClient.gradeNumber("AUTHENTIC"))
     }
+
+    @Test
+    fun parsesTheNewCertApi() {
+        // Example response from PSA's Cert API spec (api.collectors.com).
+        val cert = PsaClient.parseCertV1("24311536", Json.parseToJsonElement("""
+            {"number":"24311536","issuerName":"PSA","status":"Valid","gradeValue":7,
+             "gradeLongDescription":"NEAR MINT","gradeShortDescription":"NM","flags":{"valid":true},
+             "specDetails":{"id":437599,"type":"Card","description":"2003 UPPER DECK MVP 205 DWYANE WADE","itemNumber":"205",
+               "categoryDetails":{"setName":"UPPER DECK MVP","yearIssued":"2003","publisher":"UPPER DECK"},
+               "subjectDetails":[{"name":"DWYANE WADE"}]},
+             "populationDetails":{"grade1":0,"grade4":3,"grade5":2,"grade6":7,"grade7":6,"grade8":42,"grade8_5":6,
+               "grade9":171,"grade9Q":0,"grade10":249,"gradeN0":10,"sumTotal":496}}
+        """))
+        assertTrue(cert.found)
+        assertEquals(7.0, cert.grade)
+        assertEquals("NM 7", cert.cardGrade)
+        assertEquals("2003 UPPER DECK MVP DWYANE WADE #205", cert.description)
+        assertEquals(437599L, cert.specId)
+        assertEquals(6, cert.population)
+        assertEquals(42 + 6 + 171 + 249, cert.populationHigher)
+        assertEquals(496, cert.popTotal)
+        assertEquals(listOf("10", "9", "8.5", "8", "7", "6", "5", "4", "1"), cert.popByGrade.keys.toList())
+        assertTrue(!PsaClient.parseCertV1("1", Json.parseToJsonElement("{}")).found)
+    }
 }
