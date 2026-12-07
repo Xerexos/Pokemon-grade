@@ -8,7 +8,7 @@ Setup (once):
   Firebase console -> Project settings -> Service accounts -> "Generate new private key".
   Save it somewhere OUTSIDE the repo, then:
     export GOOGLE_APPLICATION_CREDENTIALS=/path/to/serviceAccount.json
-    export PSA_API_TOKEN=...        # from https://www.psacard.com/publicapi (free: 100 calls/day)
+    export PSA_API_TOKEN=...        # from https://www.psacard.com/publicapi (free: 25 calls/day)
 
 Run:
   python3 tools/dataset/pull_dataset.py               # pull + verify, write samples/

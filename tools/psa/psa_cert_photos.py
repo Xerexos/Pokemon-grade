@@ -8,7 +8,7 @@ PSA's own photos of certified cards, through the official PSA Public API.
 
 --certs takes a file with one PSA cert number per line (anything after the
 number is ignored). Each cert costs two API calls (cert details, then
-images), so the free daily allowance covers about 50 certs; the script stops
+images), so the free daily allowance (25 calls) covers about 12 certs; the script stops
 cleanly when PSA says the quota is used up and skips certs it already has on
 the next run.
 

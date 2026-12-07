@@ -69,7 +69,7 @@ class PsaQuotaException(message: String) : RuntimeException(message)
 
 /**
  * PSA public API (https://www.psacard.com/publicapi). Needs a free access token;
- * the free tier allows 100 calls a day.
+ * the free tier allows 25 calls a day.
  */
 class PsaClient(private val token: String, private val base: String = "https://api.psacard.com/publicapi") {
     private val json = Json { ignoreUnknownKeys = true }
@@ -87,7 +87,7 @@ class PsaClient(private val token: String, private val base: String = "https://a
     } catch (e: TcgApiException) {
         val m = e.message.orEmpty()
         when {
-            "429" in m || "quota" in m.lowercase() -> throw PsaQuotaException("PSA's daily limit of 100 lookups is used up. Try again tomorrow.")
+            "429" in m || "quota" in m.lowercase() -> throw PsaQuotaException("PSA's daily limit (25 calls, about 12 slab lookups) is used up. Try again tomorrow.")
             "approved customers" in m.lowercase() -> throw PsaQuotaException(
                 "PSA hasn't approved this account for API access yet. Ask PSA to enable it (collectors-apis@collectors.com).",
             )

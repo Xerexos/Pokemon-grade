@@ -2,7 +2,7 @@ name: PSA cert photos
 
 # Checks the PSA_API_TOKEN secret, or collects PSA's photos of the certs
 # listed in tools/psa/certs.txt (two API calls per cert; the free allowance
-# covers about 50 a day). Collected photos go to the same private cache the
+# covers about 12 a day). Collected photos go to the same private cache the
 # training workflow reads.
 on:
   workflow_dispatch:
