@@ -24,6 +24,7 @@ in "seeded"), so charts show a trend from the first day.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures as cf
 import datetime
 import gzip
 import io
@@ -53,16 +54,43 @@ def http_json(url: str, attempts: int = 8):
             time.sleep(wait)
 
 
-def fetch_cards() -> list[dict]:
-    cards, page = [], 1
-    while True:
-        d = http_json(f"{API}/cards?page={page}&pageSize=250&orderBy=id&select=id,number,set,tcgplayer,cardmarket")
-        cards += d.get("data") or []
-        total = d.get("totalCount") or 0
-        print(f"  page {page}: {len(cards)}/{total}", flush=True)
-        if not d.get("data") or len(cards) >= total:
-            return cards
-        page += 1
+SELECT = "id,number,set,tcgplayer,cardmarket"
+
+
+def fetch_set(sid: str) -> list[dict]:
+    """One set's cards; big pages first, smaller ones if the API keeps failing."""
+    last = None
+    for size in (250, 50, 10):
+        try:
+            cards, page = [], 1
+            while True:
+                d = http_json(f"{API}/cards?q=set.id:{sid}&page={page}&pageSize={size}&select={SELECT}", attempts=4)
+                cards += d.get("data") or []
+                if not d.get("data") or len(cards) >= (d.get("totalCount") or 0):
+                    return cards
+                page += 1
+        except Exception as e:  # noqa: BLE001
+            last = e
+            print(f"  {sid}: failed with pages of {size} ({e})", flush=True)
+    raise RuntimeError(f"{sid}: {last}")
+
+
+def fetch_cards() -> tuple[list[dict], list[str]]:
+    """Every card, set by set (one failing set doesn't stop the rest). Returns (cards, failed set ids)."""
+    sets = http_json(f"{API}/sets?pageSize=250&select=id,name")["data"]
+    print(f"{len(sets)} sets", flush=True)
+    cards, failed = [], []
+    with cf.ThreadPoolExecutor(4) as ex:
+        futures = {ex.submit(fetch_set, s["id"]): s["id"] for s in sets}
+        for i, f in enumerate(cf.as_completed(futures), 1):
+            try:
+                cards += f.result()
+            except Exception as e:  # noqa: BLE001
+                failed.append(futures[f])
+                print(f"  skipped {e}", flush=True)
+            if i % 25 == 0:
+                print(f"  {i}/{len(sets)} sets, {len(cards)} cards", flush=True)
+    return cards, failed
 
 
 def norm_number(n: str) -> str:
@@ -189,9 +217,15 @@ def main() -> None:
     today = (day - datetime.date(1970, 1, 1)).days
     sets = load_state(Path(a.state))
     print(f"history: {len(sets)} sets")
-    cards = json.loads(Path(a.cards_json).read_text()) if a.cards_json else fetch_cards()
-    if len(cards) < 1000 and not a.cards_json:
-        sys.exit(f"only {len(cards)} cards came back: not updating the history")
+    failed: list[str] = []
+    if a.cards_json:
+        cards = json.loads(Path(a.cards_json).read_text())
+    else:
+        cards, failed = fetch_cards()
+        if len(cards) < 1000:
+            sys.exit(f"only {len(cards)} cards came back: not updating the history")
+        if failed:
+            print(f"{len(failed)} sets couldn't be fetched today (their lines stay flat): {', '.join(sorted(failed))}")
     changed = update(sets, cards, today)
     write(sets, Path(a.out), day.isoformat())
     n_cards = sum(len(h["cards"]) for h in sets.values())
