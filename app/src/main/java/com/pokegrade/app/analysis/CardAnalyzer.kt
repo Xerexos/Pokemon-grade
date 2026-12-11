@@ -48,6 +48,8 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.common.Barcode
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import com.pokegrade.core.image.PerspectiveFix
+import com.pokegrade.core.image.Pt
 import com.pokegrade.core.image.RgbImage
 import com.pokegrade.core.pricing.PriceEstimate
 import com.pokegrade.core.pricing.PriceEstimator
@@ -159,10 +161,32 @@ class CardAnalyzer(
             slab = slab.copy(certNumber = code.cert, company = slab.company ?: code.company)
         }
 
+        // Taken at an angle (not from straight above): flatten the card so its
+        // borders, and so its centering, are measured as they really are. Not for
+        // slabs: the flattened picture is just the card, which would lose the label.
+        val perspective: PerspectiveFix? = if (slab != null) null else {
+            val fix = withContext(Dispatchers.Default) { grader.estimatePerspective(working.toRgbImage()) }
+            if (fix != null) {
+                onProgress("Flattening the angled photo…")
+                withContext(Dispatchers.Default) {
+                    val big = downscale(photo, 4000)
+                    photo = warped(big, fix.scaled(big.width.toDouble() / working.width))
+                    working = downscale(photo, GRADER_SIZE)
+                }
+            }
+            fix
+        }
+        fun annotate(g: GradeResult): GradeResult {
+            var r = g
+            if (tilt != 0.0) r = r.copy(tiltDegrees = tilt, notes = r.notes + CardGrader.tiltNote(tilt))
+            perspective?.let { p -> r = r.copy(perspective = p, notes = r.notes + CardGrader.perspectiveNote(p)) }
+            return r
+        }
+
         onProgress("Measuring centering, corners, edges and surface…")
         var offsetY = slabOffset(slab, working.height)
         var (grade, cardBitmap) = measure(photo, working, offsetY)
-        if (tilt != 0.0) grade = grade.copy(tiltDegrees = tilt, notes = grade.notes + CardGrader.tiltNote(tilt))
+        grade = annotate(grade)
 
         onProgress("Reading card text…")
         var (text, lines) = readText(cardBitmap)
@@ -174,8 +198,7 @@ class CardAnalyzer(
                 slab = inCrop
                 offsetY = (grade.bounds.top + inCrop.labelBottom * grade.bounds.height + 0.01 * working.height)
                     .toInt().coerceIn(0, working.height * 2 / 3)
-                measure(photo, working, offsetY).let { grade = it.first; cardBitmap = it.second }
-                if (tilt != 0.0) grade = grade.copy(tiltDegrees = tilt, notes = grade.notes + CardGrader.tiltNote(tilt))
+                measure(photo, working, offsetY).let { grade = annotate(it.first); cardBitmap = it.second }
                 readText(cardBitmap).let { text = it.first; lines = it.second }
             }
         }
@@ -618,6 +641,23 @@ class CardAnalyzer(
             shader.setLocalMatrix(android.graphics.Matrix().apply { postRotate(degrees.toFloat(), src.width / 2f, src.height / 2f) })
             val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
             android.graphics.Canvas(out).drawRect(0f, 0f, src.width.toFloat(), src.height.toFloat(), paint)
+            return out
+        }
+
+        /**
+         * The card in [src] flattened to a straight-on view of [fix.width] x [fix.height]:
+         * the same mapping as `RgbImage.warp` in core (corners onto the target
+         * rectangle, edge pixels repeated beyond the picture).
+         */
+        fun warped(src: Bitmap, fix: PerspectiveFix): Bitmap {
+            val out = Bitmap.createBitmap(fix.width.coerceAtLeast(1), fix.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            fun pts(p: List<Pt>) = FloatArray(8) { i -> (if (i % 2 == 0) p[i / 2].x else p[i / 2].y).toFloat() }
+            val m = android.graphics.Matrix()
+            if (!m.setPolyToPoly(pts(fix.corners), 0, pts(fix.target), 0, 4)) return src
+            val shader = android.graphics.BitmapShader(src, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
+            shader.setLocalMatrix(m)
+            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
+            android.graphics.Canvas(out).drawRect(0f, 0f, out.width.toFloat(), out.height.toFloat(), paint)
             return out
         }
 

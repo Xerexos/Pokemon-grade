@@ -53,6 +53,7 @@ What a new session needs to pick up the work. User-facing docs are in `README.md
 
 ## Known limits and ideas
 - Busy playmats and tilted cards (up to about 7°) work in synthetic tests (`PlaymatTest`), but haven't been tested on real playmat photos. Tilt: `CardGrader.estimateTilt` (coarse angle search on a half-size copy, then a Theil–Sen line fit to the edges); the app turns its photo with `CardAnalyzer.rotated`, which must stay identical to `RgbImage.rotate`. Straightening adds about 50 ms per photo on a desktop JVM.
+- Perspective (photo taken at an angle): `CardGrader.estimatePerspective` fits a line to each side of the outline (Theil–Sen, outermost clear edge in a window of 12% of the card), intersects them into 4 corners, and returns a `PerspectiveFix` when opposite edges differ by 0.8–25°. `RgbImage.warp` (core/image/Perspective.kt) flattens it with a homography; the app does the same at full resolution with `CardAnalyzer.warped` (`Matrix.setPolyToPoly`), which must stay identical. Skipped for slabs (the flattened picture is just the card). Tested only on synthetic keystoned cards (`PerspectiveTest`), not real angled photos yet.
 - Cards printed only in Asia aren't in the picture index; use the AI button for those.
 - The TCGdex API certificate expired on 2 Dec 2026 and was fixed by 3 Dec. The pokemontcg.io fallback now covers outages (English data only; that API fails about half its requests, so it retries 5 times).
 - Gaps against competitors: sports cards, iOS, and a published accuracy figure (being addressed by the accuracy test).

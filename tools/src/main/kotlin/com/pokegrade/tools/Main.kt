@@ -1,5 +1,6 @@
 package com.pokegrade.tools
 
+import com.pokegrade.core.image.warp
 import com.pokegrade.core.auth.BackChecker
 import com.pokegrade.core.auth.BackFeatures
 import com.pokegrade.core.grading.CardGrader
@@ -226,8 +227,10 @@ private fun crops(dir: File, args: Array<String>) {
                 abs(aspect / CARD_ASPECT - 1) > 0.08 -> { skipped.merge("not card-shaped", 1, Int::plus); return@forEachIndexed }
                 b.height < 200 -> { skipped.merge("card too small", 1, Int::plus); return@forEachIndexed }
             }
-            // Bounds are in the straightened picture when the grader turned it.
-            val upright = if (r.tiltDegrees != 0.0) area.rotate(r.tiltDegrees) else area
+            // Bounds are in the straightened (and, for angled photos, flattened)
+            // picture when the grader corrected it.
+            val turned = if (r.tiltDegrees != 0.0) area.rotate(r.tiltDegrees) else area
+            val upright = r.perspective?.let { turned.warp(it) } ?: turned
             val card = upright.crop(b.left, b.top, b.right, b.bottom).resize(width, height)
             val name = "cards/%05d.jpg".format(kept++)
             save(card, File(out, name))

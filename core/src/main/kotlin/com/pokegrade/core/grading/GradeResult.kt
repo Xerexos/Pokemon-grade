@@ -89,6 +89,12 @@ data class GradeResult(
      * before measuring; [bounds] and [defects] are in the turned picture. 0 = not turned.
      */
     val tiltDegrees: Double = 0.0,
+    /**
+     * Set when the photo was taken at an angle and the card was flattened before
+     * measuring (after the turn by [tiltDegrees]); [bounds] and [defects] are then
+     * in the flattened picture.
+     */
+    val perspective: com.pokegrade.core.image.PerspectiveFix? = null,
     /** What the trained grading model said on its own, when it was used. */
     val modelGrade: Double? = null,
 ) {

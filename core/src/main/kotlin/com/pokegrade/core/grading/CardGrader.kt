@@ -1,7 +1,10 @@
 package com.pokegrade.core.grading
 
 import com.pokegrade.core.image.ColorMath
+import com.pokegrade.core.image.PerspectiveFix
+import com.pokegrade.core.image.Pt
 import com.pokegrade.core.image.RgbImage
+import com.pokegrade.core.image.warp
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
@@ -47,6 +50,9 @@ class CardGrader(private val config: Config = Config()) {
         var img = normalize(photo)
         val tilt = if (straighten && manual == null) estimateTilt(img) else 0.0
         if (tilt != 0.0) img = img.rotate(tilt)
+        // Photographed at an angle: flatten the card so its borders keep their true widths.
+        val perspective = if (straighten && manual == null) estimatePerspective(img) else null
+        if (perspective != null) img = img.warp(perspective)
         val notes = mutableListOf<String>()
         val k = img.width.toDouble() / photo.width
         fun sc(v: Int) = (v * k).roundToInt()
@@ -106,6 +112,7 @@ class CardGrader(private val config: Config = Config()) {
         if (surface > 0.03) notes += "Possible scratches, print lines or marks on the surface."
         notes += quality.problems
         if (tilt != 0.0) notes += tiltNote(tilt)
+        if (perspective != null) notes += perspectiveNote(perspective)
         if (backgroundIsLight) notes += "Light background: whitening right at the edges can't be told apart from the table. A dark surface gives a more accurate grade."
 
         // Refuse to give a confident grade when the measurements can't be trusted.
@@ -158,6 +165,7 @@ class CardGrader(private val config: Config = Config()) {
             photoQuality = quality,
             notes = notes,
             tiltDegrees = tilt,
+            perspective = perspective,
         )
     }
 
@@ -166,7 +174,7 @@ class CardGrader(private val config: Config = Config()) {
 
     /** Find and crop the card (used for backs, where no grading is needed). */
     fun locateCard(photo: RgbImage): LocatedCard {
-        val img = normalize(photo).let { it.rotate(estimateTilt(it)) }
+        val img = normalize(photo).let { it.rotate(estimateTilt(it)) }.let { up -> estimatePerspective(up)?.let(up::warp) ?: up }
         val b = findCardBounds(img, mutableListOf())
         return LocatedCard(img.crop(b.left, b.top, b.right, b.bottom), b, lastAspectError <= 0.06 && !lastCutOff)
     }
@@ -226,6 +234,80 @@ class CardGrader(private val config: Config = Config()) {
         val outline = bestOutline(turned).bounds ?: return 0.0
         val fine = coarse + (edgeResidual(turned, outline) ?: return 0.0)
         return if (abs(fine) < TILT_MIN) 0.0 else Math.round(fine * 100) / 100.0
+    }
+
+    /**
+     * The card in the (already upright) [img] photographed at an angle: its four
+     * corners and the flattened picture to map them to, or null when the photo
+     * is straight-on enough (opposite edges within [PERSPECTIVE_MIN] degrees of
+     * parallel) or the four edges can't all be found as straight lines.
+     */
+    fun estimatePerspective(img: RgbImage): PerspectiveFix? {
+        val b = bestOutline(img).bounds ?: return null
+        val left = sideLine(img, true, b.left, b.top, b.bottom, outward = -1) ?: return null
+        val right = sideLine(img, true, b.right - 1, b.top, b.bottom, outward = 1) ?: return null
+        val top = sideLine(img, false, b.top, b.left, b.right, outward = -1) ?: return null
+        val bottom = sideLine(img, false, b.bottom - 1, b.left, b.right, outward = 1) ?: return null
+        fun deg(m: Double) = Math.toDegrees(kotlin.math.atan(m))
+        val off = max(abs(deg(left.first) - deg(right.first)), abs(deg(top.first) - deg(bottom.first)))
+        if (off < PERSPECTIVE_MIN || off > PERSPECTIVE_MAX) return null
+        // Vertical sides are x = m*y + c, horizontal ones y = m*x + c.
+        fun corner(v: Pair<Double, Double>, h: Pair<Double, Double>): Pt {
+            val x = (v.first * h.second + v.second) / (1 - v.first * h.first)
+            return Pt(x, h.first * x + h.second)
+        }
+        val tl = corner(left, top); val tr = corner(right, top)
+        val br = corner(right, bottom); val bl = corner(left, bottom)
+        val slack = 0.02 * max(img.width, img.height)
+        if (listOf(tl, tr, br, bl).any { it.x < -slack || it.y < -slack || it.x > img.width + slack || it.y > img.height + slack }) return null
+        fun len(a: Pt, c: Pt) = sqrt((a.x - c.x) * (a.x - c.x) + (a.y - c.y) * (a.y - c.y))
+        // Keep the resolution of the nearer (longer) side; the card is 63 x 88.
+        val ch = max(max(len(tl, bl), len(tr, br)), max(len(tl, tr), len(bl, br)) / config.cardAspect)
+            .coerceAtMost(max(img.width, img.height) * 0.9)
+        val cw = ch * config.cardAspect
+        val margin = (ch * 0.07).roundToInt()
+        return PerspectiveFix(tl, tr, br, bl, (cw + 2 * margin).roundToInt(), (ch + 2 * margin).roundToInt(), margin,
+            Math.round(off * 10) / 10.0)
+    }
+
+    /**
+     * A straight line along one side of the card near [line] (x for a vertical
+     * side, y for a horizontal one), as (slope, intercept): x = m*y + c for a
+     * vertical side, y = m*x + c for a horizontal one. At each sample the
+     * outermost strong edge is taken (the card's own edge, not the border or art
+     * frame inside it); a Theil–Sen fit then ignores stray points, and the side
+     * is rejected unless most points lie on the line.
+     */
+    private fun sideLine(img: RgbImage, vertical: Boolean, line: Int, from: Int, to: Int, outward: Int): Pair<Double, Double>? {
+        val n = 32
+        val span = to - from
+        val win = (span * (if (vertical) config.cardAspect else 1.0 / config.cardAspect) * 0.12).roundToInt().coerceIn(20, 160)
+        val pts = ArrayList<Pair<Double, Double>>()
+        for (i in 0 until n) {
+            val a = (from + span * (0.08 + 0.84 * i / (n - 1))).toInt()
+            val g = IntArray(2 * win + 1) { j ->
+                val p = line + j - win
+                if (vertical) { if (p in 1 until img.width - 1 && a in 0 until img.height) grad(img, p, a, true) else 0 }
+                else { if (p in 1 until img.height - 1 && a in 0 until img.width) grad(img, a, p, false) else 0 }
+            }
+            val strongest = g.max()
+            if (strongest < SIDE_EDGE) continue
+            // Scan from outside in; the first clear edge is the card's outline.
+            val order = if (outward > 0) g.indices.reversed() else g.indices
+            val j = order.first { g[it] >= strongest * 0.6 }
+            pts += a.toDouble() to (line + j - win).toDouble()
+        }
+        if (pts.size < n / 2) return null
+        val slopes = ArrayList<Double>()
+        for (x in pts.indices) for (y in x + 1 until pts.size) {
+            val da = pts[y].first - pts[x].first
+            if (da != 0.0) slopes += (pts[y].second - pts[x].second) / da
+        }
+        if (slopes.isEmpty()) return null
+        val m = slopes.sorted()[slopes.size / 2]
+        val c = pts.map { it.second - m * it.first }.sorted()[pts.size / 2]
+        val inliers = pts.count { abs(it.second - (m * it.first + c)) <= 2.5 }
+        return if (inliers >= pts.size * 0.6) m to c else null
     }
 
     /**
@@ -935,6 +1017,10 @@ class CardGrader(private val config: Config = Config()) {
         /** Outside-the-outline texture that means printed card detail, not a table (wood ≈ 7, playmat ≈ 8, card print 15+). */
         internal const val BUSY_OUTSIDE = 12.0
         /** Tilts tried when straightening a card, in degrees, then refined to a quarter degree. */
+        /** Opposite edges closer to parallel than this (degrees) are left alone. */
+        private const val PERSPECTIVE_MIN = 0.8
+        /** Beyond this the edges are probably not the card's: don't warp. */
+        private const val PERSPECTIVE_MAX = 25.0
         private const val TILT_STEP = 1.5
         private const val TILT_MAX = 7.5
         private val TILT_STEPS = listOf(-1.5, 1.5, -3.0, 3.0, -4.5, 4.5, -6.0, 6.0, -7.5, 7.5)
@@ -968,6 +1054,10 @@ class CardGrader(private val config: Config = Config()) {
         )
 
         /** Note shown when a photo was turned upright before grading. */
+        fun perspectiveNote(p: PerspectiveFix) =
+            "The photo was taken at an angle (about ${"%.0f".format(p.degrees)}° between opposite edges); " +
+                "the card was flattened before measuring. Straight above the card is still best."
+
         fun tiltNote(tilt: Double) = "The card was ${"%.1f".format(abs(tilt))}° off straight; the photo was turned upright before measuring."
 
         fun centeringScore(worstSkew: Double) = interpolate(CENTERING_CURVE, worstSkew)
