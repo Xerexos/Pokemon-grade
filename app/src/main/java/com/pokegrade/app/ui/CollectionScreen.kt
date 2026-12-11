@@ -108,6 +108,15 @@ private fun Summary(vm: MainViewModel) {
                         " since " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(h[h.size - 2].at)),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                Spacer(Modifier.height(8.dp))
+                // Collection value over time: one point per price refresh.
+                ValueChart(
+                    points = h.map { ChartPoint(it.at / 86_400_000.0, it.totalUsd) },
+                    endX = h.last().at / 86_400_000.0,
+                    currency = "$",
+                    step = false,
+                    height = 120,
+                )
             }
             val unpriced = vm.collection.count { it.valueUsd == null }
             if (unpriced > 0) {

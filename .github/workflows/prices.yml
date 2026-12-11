@@ -1,0 +1,48 @@
+name: Price history
+
+# Once a day: snapshot every Pokémon card's TCGplayer and Cardmarket prices,
+# add them to the history, and publish it to the "price-history" release,
+# where the app reads it for its price charts.
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: price-history
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the history so far
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download price-history --pattern history.tar.gz --dir . || echo "No history yet: starting today."
+
+      - name: Add today's prices
+        run: python3 tools/prices/price_history.py --state history.tar.gz --out out
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view price-history >/dev/null 2>&1 || \
+            gh release create price-history --title "Price history" --latest=false \
+              --notes "Daily card price history for the app's charts. Built by .github/workflows/prices.yml."
+          # The history first, so a failed upload never loses days.
+          gh release upload price-history out/history.tar.gz --clobber
+          gh release upload price-history out/*.json.gz out/index.json --clobber
+          echo "Published $(ls out/*.json.gz | wc -l) set files." >> "$GITHUB_STEP_SUMMARY"

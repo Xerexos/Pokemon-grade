@@ -57,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -568,6 +569,15 @@ private fun PriceCard(a: Analysis, vm: MainViewModel) {
         p.updatedAt?.let { PriceRow("Prices updated", it) }
         Spacer(Modifier.height(6.dp))
         Text(p.explanation, style = MaterialTheme.typography.bodySmall)
+        val history by produceState(emptyList<com.pokegrade.core.pricing.PriceSeries>(), card.id) {
+            value = vm.priceHistory(card)
+        }
+        if (history.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text("Price history", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            CardPriceChart(history, p.variant)
+        }
         val ctx = LocalContext.current
         p.tcgplayerUrl?.let { url ->
             TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }) { Text("View on TCGplayer") }

@@ -78,6 +78,18 @@ Some cards have no price in TCGdex, for example most mainland-China (Simplified 
 
 The same buttons appear under the database price for every card.
 
+## Price charts
+
+Each card's result shows a **price history chart**: TCGplayer (each printing)
+and Cardmarket lines, ranges from a week to all time, and drag along the line
+to read any day's price. The Collection tab charts your collection's value.
+
+The history comes from PokéGrade's own archive: **Actions → Price history**
+runs every day, snapshots every Pokémon card's prices from the Pokémon TCG API
+and publishes them to the `price-history` release. It started in December 2026,
+so charts grow from there (Cardmarket's 30-day and 7-day averages give a rough
+trend from day one). Today's live price from the card lookup is added on top.
+
 ## Grading companies
 
 The results screen can show the estimate the way each company would print it: PSA, Beckett (BGS, with subgrades and Black Label), CGC (Pristine 10), SGC, TAG, ACE, Diamond Service Grading (DSG), AGS, HGA, GMA and MNT.

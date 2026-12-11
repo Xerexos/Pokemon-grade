@@ -23,6 +23,10 @@ import com.pokegrade.core.ai.AiInspection
 import com.pokegrade.core.catalog.CardBrief
 import com.pokegrade.core.catalog.TcgCard
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.pokegrade.core.pricing.PriceHistoryClient
+import com.pokegrade.core.pricing.PriceSeries
 import com.pokegrade.app.analysis.CardRecognizer
 import com.pokegrade.app.analysis.GradeModel
 
@@ -146,6 +150,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         magicIndex = MagicIndexState.NotDownloaded
     }
     private var last: Analysis? = null
+
+    // ------------------------------------------------- price history
+
+    private val priceHistoryClient = PriceHistoryClient()
+
+    /** Daily price history for a card (empty when the archive doesn't have it or is unreachable). */
+    suspend fun priceHistory(card: TcgCard): List<PriceSeries> = withContext(Dispatchers.IO) {
+        runCatching { priceHistoryClient.forCard(card) }.getOrDefault(emptyList())
+    }
 
     // ------------------------------------------------- history & collection
 

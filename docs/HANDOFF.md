@@ -34,6 +34,7 @@ What a new session needs to pick up the work. User-facing docs are in `README.md
 | Magic | Supported via Scryfall. |
 | Picture recognition | Pokémon index bundled (9 MB, 20,724 cards); Magic index is an optional download (21.6 MB). |
 | Trained grading model | Pipeline built: `tools crops` → `tools/model/train_grade_model.py` (MobileNetV3-Small, soft labels over grades 1-10, TFLite) → `grade-model` release → bundled by `android.yml` → `analysis/GradeModel.kt` blends it in (`core/grading/GradeModel.kt`). Workflow **Train grading model**. No model trained yet (no photos). |
+| Price charts | `tools/prices/price_history.py` + `prices.yml` (daily 03:41 UTC) → `price-history` release (`index.json`, `<ptcgio set>.json.gz`, `history.tar.gz` state). App: `core/pricing/PriceHistory.kt` (matches TCGdex set id via index, or set name; numbers normalised), `ui/PriceChart.kt` (`CardPriceChart`, `ValueChart`, used in ResultScreen PriceCard and Collection summary). Pokémon English only; no graded-price history (no free source). |
 | AI | "Identify with AI" and the AI second opinion, using Claude with the user's API key. |
 | English version | Shown for foreign cards, with its price as a reference. |
 | Prices | TCGplayer and Cardmarket; eBay sold, eBay for sale and PriceCharting links (searched in English). |

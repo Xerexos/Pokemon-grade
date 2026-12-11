@@ -227,6 +227,29 @@ object Http {
         }
         throw last ?: TcgApiException("Request failed")
     }
+
+    /** Like [get], for binary files (e.g. gzip); follows redirects (GitHub release downloads). */
+    fun getBytes(url: String, attempts: Int = 3): ByteArray {
+        var last: Exception? = null
+        repeat(attempts) { i ->
+            if (i > 0) Thread.sleep(400L * i)
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 30_000
+            conn.instanceFollowRedirects = true
+            try {
+                val code = conn.responseCode
+                if (code in 200..299) return conn.inputStream.use { it.readBytes() }
+                last = TcgApiException("HTTP $code from ${URL(url).host}")
+                if (code in 400..499 && code != 429) throw last!!
+            } catch (e: IOException) {
+                last = e
+            } finally {
+                conn.disconnect()
+            }
+        }
+        throw last ?: TcgApiException("Request failed")
+    }
 }
 
 private fun JsonObject.str(key: String): String? = when (val v = this[key]) {
